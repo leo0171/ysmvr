@@ -1,5 +1,7 @@
 package com.elfmcys.ysmvr;
 
+import static com.elfmcys.ysmvr.lab.Texts.tr;
+
 import com.elfmcys.yesstevemodel.capability.ModelInfoCapability;
 import com.elfmcys.yesstevemodel.capability.PlayerCapability;
 import com.elfmcys.yesstevemodel.client.entity.LivingAnimatable;
@@ -16,6 +18,8 @@ import com.elfmcys.yesstevemodel.geckolib3.core.molang.util.StringPool;
 import com.elfmcys.yesstevemodel.geckolib3.core.processor.IBone;
 import com.elfmcys.yesstevemodel.geckolib3.geo.animated.AnimatedGeoModel;
 import com.elfmcys.yesstevemodel.geckolib3.geo.render.built.GeoBone;
+import com.elfmcys.yesstevemodel.geckolib3.geo.render.built.GeoModel;
+import com.elfmcys.yesstevemodel.geckolib3.geo.render.built.GeoModel.BakedBone;
 import com.elfmcys.yesstevemodel.network.NetworkHandler;
 import com.elfmcys.yesstevemodel.network.message.C2SPlayAnimationPacket;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -276,17 +280,17 @@ public final class ModernYsmBridge implements Bridge {
         var out = new ArrayList<String>();
         var cap = PlayerCapability.get(player).orElse(null);
         if (cap == null) {
-            out.add("PlayerCapability 不可用");
+            out.add(tr("ysmvr.bridge.playercapability_unavailable"));
             return out;
         }
         var model = cap.getCurrentModel();
         if (model == null) {
-            out.add("模型未加载");
+            out.add(tr("ysmvr.bridge.model_not_loaded"));
             return out;
         }
         var store = store(player);
         float[] scale = getModelScale(player);
-        out.add(String.format(java.util.Locale.ROOT, "模型缩放: %s",
+        out.add(String.format(java.util.Locale.ROOT, tr("ysmvr.bridge.model_scale_s"),
                 scale == null ? "?" : String.format(java.util.Locale.ROOT, "%.3f/%.3f", scale[0], scale[1])));
         // 酒狐诊断重点：FOX=第二形态/坐骑（parallel1 用 scale 隐藏）、
         // Background1/gui/GuiRoot=模型选择 GUI 边框（pre_parallel4 用 scale 隐藏）。
@@ -294,12 +298,12 @@ public final class ModernYsmBridge implements Bridge {
                 "curtain", "MRoot", "Mask", "AllHead"}) {
             int id = resolveBone(player, name);
             if (id < 0) {
-                out.add(name + ": 模型无此骨骼");
+                out.add(name + tr("ysmvr.bridge.bone_absent"));
                 continue;
             }
             var bone = model.bones().get(id);
             if (bone == null) {
-                out.add(name + ": 骨骼对象缺失");
+                out.add(name + tr("ysmvr.bridge.missing_bone_object"));
                 continue;
             }
             var pose = store == null ? null : store.get(id);
@@ -322,11 +326,11 @@ public final class ModernYsmBridge implements Bridge {
         out.add(sb.toString());
         var roaming = cap.getServerVarContainer();
         if (roaming == null) {
-            out.add("v.roaming 容器为空（变量按 0 处理）");
+            out.add(tr("ysmvr.bridge.v_roaming_empty_defaults_to_0"));
         } else {
             int key = StringPool.getName("a");
             if (key == StringPool.NONE) {
-                out.add("v.roaming.a: StringPool 无 'a'");
+                out.add(tr("ysmvr.bridge.v_roaming_a_missing_from_stringpool"));
             } else {
                 out.add("v.roaming.a=" + roaming.getProperty(key));
             }
@@ -336,12 +340,16 @@ public final class ModernYsmBridge implements Bridge {
 
     @Override
     public void detach(UUID playerId) {
-        CONTROLLERS.remove(playerId);
+        var controller = CONTROLLERS.remove(playerId);
+        if (controller != null) {
+            controller.setFullBodyAnimationSuppressed(false);
+        }
         STORES.remove(playerId);
     }
 
     @Override
     public void detachAll() {
+        CONTROLLERS.values().forEach(controller -> controller.setFullBodyAnimationSuppressed(false));
         CONTROLLERS.clear();
         STORES.clear();
     }
@@ -442,47 +450,95 @@ public final class ModernYsmBridge implements Bridge {
         }
         var geo = cap.getCurrentModel().getGeoModel();
         var groups = new ArrayList<GroupRow>();
-        addGroup(groups, "头 Head", geo.headIds);
-        addGroup(groups, "左手 LeftHand", geo.leftHandIds);
-        addGroup(groups, "右手 RightHand", geo.rightHandIds);
-        addGroup(groups, "鞘翅 Elytra", geo.elytraIds);
-        addGroup(groups, "背包 Backpack", geo.backpackIds);
-        addGroup(groups, "左肩 LeftShoulder", geo.leftShoulderIds);
-        addGroup(groups, "右肩 RightShoulder", geo.rightShoulderIds);
-        addGroup(groups, "左腰 LeftWaist", geo.leftWaistIds);
-        addGroup(groups, "右腰 RightWaist", geo.rightWaistIds);
-        addGroup(groups, "刃 Blade", geo.bladeIds);
-        addGroup(groups, "鞘 Sheath", geo.sheathIds);
-        addGroup(groups, "战术手枪 TacPistol", geo.tacPistolIds);
-        addGroup(groups, "战术步枪 TacRifle", geo.tacRifleIds);
+        addGroup(groups, tr("ysmvr.bridge.head"), geo.headIds);
+        addGroup(groups, tr("ysmvr.bridge.left_hand"), geo.leftHandIds);
+        addGroup(groups, tr("ysmvr.bridge.right_hand"), geo.rightHandIds);
+        addGroup(groups, tr("ysmvr.bridge.elytra"), geo.elytraIds);
+        addGroup(groups, tr("ysmvr.bridge.backpack"), geo.backpackIds);
+        addGroup(groups, tr("ysmvr.bridge.left_shoulder"), geo.leftShoulderIds);
+        addGroup(groups, tr("ysmvr.bridge.right_shoulder"), geo.rightShoulderIds);
+        addGroup(groups, tr("ysmvr.bridge.left_waist"), geo.leftWaistIds);
+        addGroup(groups, tr("ysmvr.bridge.right_waist"), geo.rightWaistIds);
+        addGroup(groups, tr("ysmvr.bridge.blade"), geo.bladeIds);
+        addGroup(groups, tr("ysmvr.bridge.sheath"), geo.sheathIds);
+        addGroup(groups, tr("ysmvr.bridge.tactical_pistol"), geo.tacPistolIds);
+        addGroup(groups, tr("ysmvr.bridge.tactical_rifle"), geo.tacRifleIds);
         return groups;
     }
 
     @Override
     public float[] getBoneModelPosition(LocalPlayer player, String boneName) {
+        return getBoneModelPosition(player, boneName, false);
+    }
+
+    private final Map<GeoModel, Map<String, List<GeoBone>>> renderedChains = new java.util.WeakHashMap<>();
+
+    private List<GeoBone> boneChain(GeoModel mesh, boolean rendered, String name) {
+        if (!rendered || mesh.bakedBones == null || mesh.bakedBones.isEmpty()) return boneChain(mesh.bones, null, name);
+        return renderedChains.computeIfAbsent(mesh, k -> new HashMap<>())
+                .computeIfAbsent(name, n -> boneChain(mesh.bones, mesh.bakedBones, n));
+    }
+
+    static List<GeoBone> boneChain(List<GeoBone> bones, List<BakedBone> baked, String name) {
+        var byName = new HashMap<String, GeoBone>();
+        for (var bone : bones) byName.put(bone.getName(), bone);
+        var chain = new ArrayList<GeoBone>(8);
+        var seen = new HashSet<String>();
+        if (baked != null && !baked.isEmpty()) {
+            // ModernYSM's client mapper sets parentIdx even when every GeoBone.parentName is empty.
+            int idx = 0;
+            while (idx < baked.size() && !baked.get(idx).name.equals(name)) idx++;
+            while (idx >= 0) {
+                if (idx >= baked.size()) return List.of();
+                var b = baked.get(idx);
+                var bone = byName.get(b.name);
+                if (bone == null || !seen.add(b.name)) return List.of();
+                chain.add(bone);
+                idx = b.parentIdx;
+            }
+        } else {
+            for (var bone = byName.get(name); bone != null; bone = byName.get(bone.parentName)) {
+                if (!seen.add(bone.getName())) return List.of();
+                chain.add(bone);
+                if (bone.parentName == null || bone.parentName.isEmpty()) break;
+            }
+        }
+        Collections.reverse(chain);
+        return chain;
+    }
+
+    @Override
+    public float[] getBoneModelPosition(LocalPlayer player, String boneName, boolean renderedHierarchy) {
+        return modelPoint(player, boneName, renderedHierarchy, null);
+    }
+
+    @Override
+    public float[] getDrawnPivotPosition(LocalPlayer player, String boneName) {
+        return modelPoint(player, boneName, true, null, PointPose.DRAWN);
+    }
+
+    @Override
+    public float[] getRestBoneModelPosition(LocalPlayer player, String boneName) {
+        return modelPoint(player, boneName, true, null, PointPose.REST);
+    }
+
+    private float[] modelPoint(LocalPlayer player, String boneName, boolean renderedHierarchy, Vector3f meshPoint) {
+        return modelPoint(player, boneName, renderedHierarchy, meshPoint, PointPose.TRACKER);
+    }
+
+    private enum PointPose { REST, TRACKER, DRAWN }
+
+    private float[] modelPoint(LocalPlayer player, String boneName, boolean renderedHierarchy, Vector3f meshPoint,
+                               PointPose source) {
         var cap = PlayerCapability.get(player).orElse(null);
         if (cap == null || cap.getCurrentModel() == null) {
             return null;
         }
         var model = cap.getCurrentModel();
-        var byName = new HashMap<String, GeoBone>();
-        for (var geoBone : model.getGeoModel().bones) {
-            byName.put(geoBone.getName(), geoBone);
-        }
-        var target = byName.get(boneName);
-        if (target == null) {
-            return null;
-        }
-
-        // 沿 parentName 收集祖先链（目标 → 根），再反转成根 → 目标
-        var chain = new ArrayList<GeoBone>(8);
-        var guard = new HashSet<String>();
-        for (var cur = target; cur != null && guard.add(cur.getName()); ) {
-            chain.add(cur);
-            cur = cur.parentName == null || cur.parentName.isEmpty()
-                    ? null : byName.get(cur.parentName);
-        }
-        Collections.reverse(chain);
+        var mesh = model.getGeoModel();
+        var chain = boneChain(mesh, renderedHierarchy, boneName);
+        if (chain.isEmpty()) return null;
+        var target = chain.get(chain.size() - 1);
 
         // 返回目标骨骼【枢轴点】（旋转中心）在模型根坐标系中的位置（模型单位，
         // 与 PoseOverrideStore 的 R 系约定一致：x 取反）。枢轴点 = 祖先链实时
@@ -498,9 +554,10 @@ public final class ModernYsmBridge implements Bridge {
         // 可能还没应用本帧 store——尤其"强制模型大小"写的是缩放通道；若这里只读
         // live，缩小玩家后模型肩膀旋转轴仍停在现实高度，而手柄位置已按世界缩放降低，
         // 手臂就会向下过长。故这里把 store 中存在的通道覆盖到 live 值上。
-        var store = store(player);
+        var store = source == PointPose.DRAWN ? null : store(player);
         Matrix4f m = new Matrix4f();
-        for (int i = 0; i < chain.size() - 1; i++) {
+        int transformCount = meshPoint == null ? chain.size() - 1 : chain.size();
+        for (int i = 0; i < transformCount; i++) {
             var geoBone = chain.get(i);
             int boneId = geoBone.getBoneId();
             var liveBone = live.get(boneId);
@@ -537,6 +594,16 @@ public final class ModernYsmBridge implements Bridge {
                 }
             }
             // 与 NativeModelRenderer.calculateBoneMatrix 相同的合成顺序
+            // Keep the model's effective scale, excluding offsets and rotations applied by standing IK.
+            if (source == PointPose.REST) {
+                tx = ty = tz = 0f;
+                rx = geoBone.getRotX();
+                ry = geoBone.getRotY();
+                rz = geoBone.getRotZ();
+            }
+            // The previous eye pass may have zeroed AllHead solely to keep hair out of the headset.
+            if (meshPoint != null && sx == 0f && sy == 0f && sz == 0f
+                    && java.util.Objects.equals(viewHiddenBones.get(model), boneId)) sx = sy = sz = 1f;
             var local = new Matrix4f()
                     .translate((geoBone.getPivotX() - tx) * 0.0625f,
                             (geoBone.getPivotY() + ty) * 0.0625f,
@@ -552,6 +619,10 @@ public final class ModernYsmBridge implements Bridge {
                     -geoBone.getPivotZ() / 16f);
             m.mul(local);
         }
+        if (meshPoint != null) {
+            var point = m.transformPosition(new Vector3f(meshPoint));
+            return point.isFinite() ? new float[]{-point.x * 16f, point.y * 16f, point.z * 16f} : null;
+        }
         int targetId = target.getBoneId();
         var tb = live.get(targetId);
         var targetPose = store == null ? null : store.get(targetId);
@@ -565,6 +636,7 @@ public final class ModernYsmBridge implements Bridge {
             tty = targetPose.py();
             ttz = targetPose.pz();
         }
+        if (source == PointPose.REST) ttx = tty = ttz = 0f;
         var pivot = new Vector3f(
                 (target.getPivotX() - ttx) * 0.0625f,
                 (target.getPivotY() + tty) * 0.0625f,
@@ -572,6 +644,170 @@ public final class ModernYsmBridge implements Bridge {
         m.transformPosition(pivot);
         // 返回值用 PoseOverrideStore 的存储约定（stateBuffer 约定：x 取反）
         return new float[]{-pivot.x * 16f, pivot.y * 16f, pivot.z * 16f};
+    }
+
+    private final Map<GeoModel, Map<String, java.util.Optional<Vector3f>>> eyeSurfaces = new java.util.WeakHashMap<>();
+    private final Map<AnimatedGeoModel, Integer> viewHiddenBones = new java.util.WeakHashMap<>();
+
+    @Override
+    public float[] getEyeViewPosition(LocalPlayer player, String headBone, float depth) {
+        return eyeViewPosition(player, headBone, depth, PointPose.TRACKER);
+    }
+
+    @Override
+    public float[] getDrawnEyeViewPosition(LocalPlayer player, String headBone, float depth) {
+        return eyeViewPosition(player, headBone, depth, PointPose.DRAWN);
+    }
+
+    private float[] eyeViewPosition(LocalPlayer player, String headBone, float depth, PointPose source) {
+        var cap = PlayerCapability.get(player).orElse(null);
+        if (cap == null || cap.getCurrentModel() == null || headBone == null) return null;
+        var mesh = cap.getCurrentModel().getGeoModel();
+        if (mesh == null || mesh.bakedBones == null || mesh.bakedBones.isEmpty()) return null;
+        var point = eyeSurfaces.computeIfAbsent(mesh, key -> new HashMap<>()).computeIfAbsent(headBone,
+                name -> java.util.Optional.ofNullable(eyeSurface(mesh.bakedBones, name)));
+        if (point.isEmpty()) return null;
+        float[] pivot = getBonePivot(player, headBone);
+        return pivot == null ? null : modelPoint(player, headBone, true, recessedEye(point.get(), pivot[2] / 16f, depth), source);
+    }
+
+    static Vector3f recessedEye(Vector3f face, float pivotZ, float depth) {
+        return new Vector3f(face.x, face.y, face.z + (pivotZ - face.z) * depth);
+    }
+
+    record Sole(Vector3f toe, Vector3f heel) {}
+    private final Map<GeoModel, Map<String, java.util.Optional<Sole>>> soles = new java.util.WeakHashMap<>();
+
+    private Sole sole(LocalPlayer player, String foot) {
+        var cap = PlayerCapability.get(player).orElse(null);
+        if (cap == null || cap.getCurrentModel() == null) return null;
+        var mesh = cap.getCurrentModel().getGeoModel();
+        if (mesh == null || mesh.bakedBones == null) return null;
+        return soles.computeIfAbsent(mesh, k -> new HashMap<>()).computeIfAbsent(foot,
+                name -> mesh.bakedBones.stream().filter(b -> name.equals(b.name)).findFirst()
+                        .map(ModernYsmBridge::soleSurface)).orElse(null);
+    }
+
+    static Sole soleSurface(BakedBone bone) {
+        float bottom = Float.POSITIVE_INFINITY;
+        for (var cube : bone.cubes) for (var quad : cube.quads) {
+            for (int i = 1; i < quad.positions.length; i += 3) bottom = Math.min(bottom, quad.positions[i]);
+        }
+        float front = Float.POSITIVE_INFINITY, back = Float.NEGATIVE_INFINITY;
+        float toeMin = 0, toeMax = 0, heelMin = 0, heelMax = 0;
+        for (var cube : bone.cubes) for (var quad : cube.quads) {
+            var p = quad.positions;
+            for (int i = 0; i < p.length; i += 3) {
+                if (Math.abs(p[i + 1] - bottom) > 1e-5f) continue;
+                float x = p[i], z = p[i + 2];
+                if (z < front) { front = z; toeMin = toeMax = x; }
+                if (z == front) { toeMin = Math.min(toeMin, x); toeMax = Math.max(toeMax, x); }
+                if (z > back) { back = z; heelMin = heelMax = x; }
+                if (z == back) { heelMin = Math.min(heelMin, x); heelMax = Math.max(heelMax, x); }
+            }
+        }
+        if (!Float.isFinite(bottom) || !(back - front > 1e-4f)
+                || !(toeMax - toeMin > 1e-5f) || !(heelMax - heelMin > 1e-5f)) return null;
+        return new Sole(new Vector3f((toeMin + toeMax) / 2, bottom, front),
+                new Vector3f((heelMin + heelMax) / 2, bottom, back));
+    }
+
+    @Override
+    public boolean hasStandingSole(LocalPlayer player, String foot) {
+        return sole(player, foot) != null;
+    }
+
+    @Override
+    public float[][] getDrawnSolePositions(LocalPlayer player, String foot) {
+        return solePositions(player, foot, PointPose.DRAWN);
+    }
+
+    @Override
+    public float[][] getTrackedSolePositions(LocalPlayer player, String foot) {
+        return solePositions(player, foot, PointPose.TRACKER);
+    }
+
+    @Override
+    public float[][] getRestSolePositions(LocalPlayer player, String foot) {
+        return solePositions(player, foot, PointPose.REST);
+    }
+
+    private float[][] solePositions(LocalPlayer player, String foot, PointPose source) {
+        var surface = sole(player, foot);
+        if (surface == null) return null;
+        var toe = modelPoint(player, foot, true, surface.toe, source);
+        var heel = modelPoint(player, foot, true, surface.heel, source);
+        return toe == null || heel == null ? null : new float[][]{toe, heel};
+    }
+
+    static Vector3f eyeSurface(List<BakedBone> bones, String head) {
+        var left = pupilSurface(bones, head, "LeftPupil");
+        var right = pupilSurface(bones, head, "RightPupil");
+        if (left == null || right == null || left.distanceSquared(right) < 1e-8f) return null;
+        return left.lerp(right, 0.5f);
+    }
+
+    private static Vector3f pupilSurface(List<BakedBone> bones, String head, String pupil) {
+        int i = 0;
+        while (i < bones.size() && !pupil.equals(bones.get(i).name)) i++;
+        if (i == bones.size()) return null;
+        var eye = bones.get(i);
+        // Place the neutral eye geometry in Head space. Blinks and pupil animation must not move the camera.
+        var toHead = new Matrix4f();
+        for (int depth = 0; !head.equals(bones.get(i).name); depth++) {
+            var b = bones.get(i);
+            if (depth >= bones.size() || b.parentIdx < 0 || b.parentIdx >= bones.size()) return null;
+            float x = b.pivotX / 16f, y = b.pivotY / 16f, z = b.pivotZ / 16f;
+            toHead = new Matrix4f().translation(x, y, z).rotateZYX(b.rotZ, b.rotY, b.rotX)
+                    .translate(-x, -y, -z).mul(toHead);
+            i = b.parentIdx;
+        }
+        var min = new Vector3f(Float.POSITIVE_INFINITY);
+        var max = new Vector3f(Float.NEGATIVE_INFINITY);
+        var vertex = new Vector3f();
+        for (var cube : eye.cubes) for (var quad : cube.quads) {
+            var p = quad.positions;
+            for (int j = 0; j < p.length; j += 3) {
+                toHead.transformPosition(vertex.set(p[j], p[j + 1], p[j + 2]));
+                min.min(vertex);
+                max.max(vertex);
+            }
+        }
+        if (!min.isFinite() || !max.isFinite()) return null;
+        return new Vector3f((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f, min.z);
+    }
+
+    @Override
+    public boolean forearmOwnsPalm(LocalPlayer player, String handBone) {
+        var cap = PlayerCapability.get(player).orElse(null);
+        return cap != null && forearmOwnsPalm(cap.getCurrentModel(), handBone);
+    }
+
+    private static final Map<GeoModel, Map<String, Boolean>> PALM_OWNERS =
+            new java.util.WeakHashMap<>();
+
+    public static synchronized boolean forearmOwnsPalm(AnimatedGeoModel model, String handBone) {
+        var mesh = model == null ? null : model.getGeoModel();
+        if (mesh == null || mesh.bakedBones == null) return false;
+        return PALM_OWNERS.computeIfAbsent(mesh, k -> new HashMap<>())
+                .computeIfAbsent(handBone, name -> integratedPalm(mesh.bakedBones, name));
+    }
+
+    static boolean integratedPalm(List<BakedBone> bones, String hand) {
+        int joint = 0;
+        while (joint < bones.size() && !bones.get(joint).name.equals(hand)) joint++;
+        if (joint == bones.size()) return false;
+        int fore = bones.get(joint).parentIdx;
+        if (fore < 0 || fore >= bones.size() || bones.get(fore).cubes.isEmpty()) return false;
+        for (int i = 0; i < bones.size(); i++) {
+            if (bones.get(i).cubes.isEmpty()) continue;
+            int p = i;
+            for (int depth = 0; p >= 0 && p < bones.size() && depth < bones.size(); depth++) {
+                if (p == joint) return false;
+                p = bones.get(p).parentIdx;
+            }
+        }
+        return true;
     }
 
     @Override
@@ -836,31 +1072,59 @@ public final class ModernYsmBridge implements Bridge {
     }
 
     @Override
+    public void setFullBodyAnimationSuppressed(LocalPlayer player, boolean suppressed) {
+        if (player == null) {
+            return;
+        }
+        var controller = CONTROLLERS.get(player.getUUID());
+        if (controller != null) {
+            controller.setFullBodyAnimationSuppressed(suppressed);
+        }
+    }
+
+    @Override
+    public void stopAllAnimations(LocalPlayer player) {
+        var cap = PlayerCapability.get(player).orElse(null);
+        if (cap == null) {
+            return;
+        }
+        // Keep controller state intact: Runtime.reset() removes its animation entries,
+        // which cannot resume until the entire model's animation processor is reinitialized.
+        if (cap.getCurrentModel() == null) {
+            return;
+        }
+        for (var bone : cap.getCurrentModel().bones().values()) {
+            if (bone == null) {
+                continue;
+            }
+            var initial = bone.getInitialRotation();
+            bone.setRotationX(initial.x);
+            bone.setRotationY(initial.y);
+            bone.setRotationZ(initial.z);
+            // 同时清位置通道：YSM 走路/趴下动画会通过 bone position 摆动模型。
+            bone.setPositionX(0f);
+            bone.setPositionY(0f);
+            bone.setPositionZ(0f);
+        }
+    }
+
+    @Override
     public float[] getBoneParentRotation(LocalPlayer player, String boneName) {
+        return getBoneParentRotation(player, boneName, false);
+    }
+
+    @Override
+    public float[] getBoneParentRotation(LocalPlayer player, String boneName, boolean renderedHierarchy) {
         var cap = PlayerCapability.get(player).orElse(null);
         if (cap == null || cap.getCurrentModel() == null) {
             return null;
         }
         var model = cap.getCurrentModel();
-        var byName = new java.util.HashMap<String, GeoBone>();
-        for (var b : model.getGeoModel().bones) {
-            byName.put(b.getName(), b);
-        }
-        var target = byName.get(boneName);
-        if (target == null) {
-            return null;
-        }
-        java.util.List<GeoBone> chain = new java.util.ArrayList<>();
-        var cur = target;
-        while (cur != null) {
-            chain.add(cur);
-            cur = cur.parentName == null || cur.parentName.isEmpty()
-                    ? null : byName.get(cur.parentName);
-        }
+        var mesh = model.getGeoModel();
+        var chain = boneChain(mesh, renderedHierarchy, boneName);
         if (chain.size() < 2) {
             return null;
         }
-        java.util.Collections.reverse(chain);
         var live = model.bones();
         var store = store(player);
         Matrix3f abs = new Matrix3f();
@@ -1017,6 +1281,8 @@ public final class ModernYsmBridge implements Bridge {
         // 同时直接写 live scale，保证本 pass 模型绘制时立即生效，不依赖 store
         // 覆盖要到下一次动画 tick 才提交（否则多 pass hide/show 会闪烁）。
         float s = hidden ? 0f : 1f;
+        if (hidden) viewHiddenBones.put(model, id);
+        else viewHiddenBones.remove(model);
         bone.setHidden(hidden, hidden);
         bone.setScaleX(s);
         bone.setScaleY(s);

@@ -1,5 +1,7 @@
 package com.elfmcys.ysmvr;
 
+import static com.elfmcys.ysmvr.lab.Texts.tr;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -17,7 +19,7 @@ import java.util.Locale;
 @OnlyIn(Dist.CLIENT)
 public final class CurrentModelInfoScreen extends Screen {
 
-    private static final String[] MODE_NAMES = {"简单（无全身）", "入门（腰追+脚追）", "腿部全追（无手追）", "Vivecraft全追", "全身触手（彩蛋）", "全身（T字校准实验）"};
+    private final String[] MODE_NAMES = {tr("ysmvr.main.simple_no_fbt"), tr("ysmvr.main.basic_waist_feet"), tr("ysmvr.main.legs_only_no_hands"), tr("ysmvr.main.vivecraft_fbt"), tr("ysmvr.main.tentacles_secret"), tr("ysmvr.main.full_body_t_pose_test")};
 
     private final LocalPlayer player;
     private final Bridge bridge;
@@ -25,7 +27,7 @@ public final class CurrentModelInfoScreen extends Screen {
     private final List<String> lines = new ArrayList<>();
 
     public CurrentModelInfoScreen() {
-        super(Component.literal("当前模型信息"));
+        super(Component.literal(tr("ysmvr.main.model_info")));
         this.player = Minecraft.getInstance().player;
         this.bridge = ActiveBridge.get();
         this.modelKey = ModelProfileStore.currentKey(player, bridge);
@@ -34,19 +36,19 @@ public final class CurrentModelInfoScreen extends Screen {
 
     private void refresh() {
         lines.clear();
-        lines.add("模型 id: " + (modelKey == null ? "default" : modelKey));
-        lines.add("动画 key: " + shortKey(ModelProfileStore.currentAnimationKey(player, bridge)));
-        lines.add("追踪模式: " + MODE_NAMES[Math.max(0, Math.min(5, VrBodyConfig.trackingMode))]);
-        lines.add("全局玩家大小: " + fmt(VrBodyConfig.playerSize)
-                + "    全局模型大小: " + fmt(VrBodyConfig.modelScale));
+        lines.add(tr("ysmvr.info.model_id") + (modelKey == null ? "default" : modelKey));
+        lines.add(tr("ysmvr.info.animation_key") + shortKey(ModelProfileStore.currentAnimationKey(player, bridge)));
+        lines.add(tr("ysmvr.main.tracking") + MODE_NAMES[Math.max(0, Math.min(5, VrBodyConfig.trackingMode))]);
+        lines.add(tr("ysmvr.info.global_player_size") + fmt(VrBodyConfig.playerSize)
+                + tr("ysmvr.info.global_model_size") + fmt(VrBodyConfig.modelScale));
         Float ms = ModelProfileStore.modelScaleOverride(player, bridge);
         Float ps = ModelProfileStore.playerSizeOverride(player, bridge);
-        lines.add("本模型模型大小: " + (ms == null ? "无覆盖" : fmt(ms))
-                + "    本模型玩家大小: " + (ps == null ? "无覆盖" : fmt(ps)));
+        lines.add(tr("ysmvr.info.model_size_here") + (ms == null ? tr("ysmvr.info.default") : fmt(ms))
+                + tr("ysmvr.info.player_size_here") + (ps == null ? tr("ysmvr.info.default") : fmt(ps)));
         var profile = ModelProfileStore.getByKey(modelKey);
-        lines.add("本模型总 GUI 配置项: " + profile.bodyConfig.size() + " 个");
-        lines.add("骨骼绑定: " + (player == null ? "无玩家" : "已加载 " + countBones() + " 根可驱动骨骼"));
-        lines.add("Vivecraft: " + (bridge == null ? "桥接不可用" : "ModernYSM 已连接"));
+        lines.add(tr("ysmvr.info.settings_stored") + profile.bodyConfig.size() + tr("ysmvr.info.count_suffix"));
+        lines.add(tr("ysmvr.info.bone_bindings") + (player == null ? tr("ysmvr.info.no_player") : tr("ysmvr.info.loaded") + countBones() + tr("ysmvr.info.driven_bones")));
+        lines.add("Vivecraft: " + (bridge == null ? tr("ysmvr.info.bridge_unavailable") : tr("ysmvr.info.modernysm_connected")));
     }
 
     private int countBones() {
@@ -63,7 +65,7 @@ public final class CurrentModelInfoScreen extends Screen {
 
     private static String shortKey(String key) {
         if (key == null || key.isBlank()) {
-            return "不可用";
+            return tr("ysmvr.info.unavailable");
         }
         return key.length() <= 80 ? key : key.substring(0, 77) + "...";
     }
@@ -75,9 +77,9 @@ public final class CurrentModelInfoScreen extends Screen {
 
     @Override
     protected void init() {
-        addRenderableWidget(Button.builder(Component.literal("刷新"), b -> refresh())
+        addRenderableWidget(Button.builder(Component.literal(tr("ysmvr.info.refresh")), b -> refresh())
                 .bounds(width / 2 - 105, height / 2 + 80, 100, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("关闭"), b -> onClose())
+        addRenderableWidget(Button.builder(Component.literal(tr("ysmvr.main.close")), b -> onClose())
                 .bounds(width / 2 + 5, height / 2 + 80, 100, 20).build());
     }
 
@@ -89,13 +91,13 @@ public final class CurrentModelInfoScreen extends Screen {
         int y = height / 2 - 110;
         graphics.fill(x, y, x + 460, y + 210, 0xF01A1D26);
         graphics.fill(x, y, x + 460, y + 2, 0xFF3FB6FF);
-        graphics.drawString(font, "当前模型信息", x + 12, y + 8, 0xFFFFFFFF, false);
+        graphics.drawString(font, tr("ysmvr.main.model_info"), x + 12, y + 8, 0xFFFFFFFF, false);
         int ly = y + 28;
         for (String line : lines) {
             graphics.drawString(font, line, x + 12, ly, 0xFFDDE3EA, false);
             ly += 16;
         }
-        graphics.drawString(font, "每模型单独文件: config/ysmvr-models/<模型id>.json",
+        graphics.drawString(font, tr("ysmvr.info.per_model_config_ysmvr_models_id_json"),
                 x + 12, y + 190, 0xFF9AA4B2, false);
         super.render(graphics, mouseX, mouseY, partialTick);
     }

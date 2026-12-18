@@ -1,16 +1,24 @@
 package com.elfmcys.ysmvr.mixin;
 
+import com.elfmcys.ysmvr.ModernYsmBridge;
+import com.elfmcys.ysmvr.VrBodyConfig;
+import com.elfmcys.ysmvr.VrBodyFrame;
 import com.elfmcys.ysmvr.YsmItemAnchorCapture;
+import com.elfmcys.ysmvr.YsmVrMod;
+import com.elfmcys.yesstevemodel.client.renderer.ModelPreviewRenderer;
 import com.elfmcys.yesstevemodel.client.renderer.layer.CustomPlayerItemInHandLayer;
 import com.elfmcys.yesstevemodel.geckolib3.geo.animated.AnimatedGeoModel;
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -42,6 +50,8 @@ public abstract class MixinCustomPlayerItemInHandLayer {
 
     @Unique
     private static final ThreadLocal<LivingEntity> ysmvr$capturedEntity = new ThreadLocal<>();
+    @Unique
+    private static final long[] ysmvr$lastGripLog = new long[2];
 
     @Inject(method = "renderItem", at = @At("HEAD"), cancellable = true, remap = false)
     private void ysmvr$enterRenderItem(AnimatedGeoModel model, LivingEntity entity,
@@ -70,7 +80,8 @@ public abstract class MixinCustomPlayerItemInHandLayer {
     private void ysmvr$captureItemAnchor(HumanoidArm arm, PoseStack poseStack,
                                          AnimatedGeoModel model,
                                          CallbackInfoReturnable<Boolean> cir) {
-        if (!cir.getReturnValue()) {
+        // ModernYSM returns true when an ancestor hides the item and skips the draw.
+        if (cir.getReturnValue() || ModelPreviewRenderer.isPreview() || ModelPreviewRenderer.isExtraPlayer()) {
             return;
         }
         LivingEntity entity = ysmvr$capturedEntity.get();
@@ -83,5 +94,38 @@ public abstract class MixinCustomPlayerItemInHandLayer {
                 (float) (m.m30() + cam.x),
                 (float) (m.m31() + cam.y),
                 (float) (m.m32() + cam.z));
+        if (VrBodyFrame.get() != null && !local.isPassenger() && !local.isSleeping() && !local.isAutoSpinAttack()) {
+            ysmvr$seatSwordInPalm(arm == HumanoidArm.LEFT, poseStack, model, local);
+        }
+    }
+
+    @Unique
+    private static void ysmvr$seatSwordInPalm(boolean left, PoseStack poseStack, AnimatedGeoModel model, LocalPlayer player) {
+        ItemStack stack = left ? player.getOffhandItem() : player.getMainHandItem();
+        if (!(stack.is(Items.WOODEN_SWORD) || stack.is(Items.STONE_SWORD) || stack.is(Items.IRON_SWORD)
+                || stack.is(Items.GOLDEN_SWORD) || stack.is(Items.DIAMOND_SWORD) || stack.is(Items.NETHERITE_SWORD))
+                || (stack.hasTag() && stack.getTag().contains("CustomModelData"))) return;
+        var path = left ? model.leftHandBones() : model.rightHandBones();
+        if (path.size() < 3) return;
+        var hand = path.get(path.size() - 2);
+        var fore = path.get(path.size() - 3);
+        var store = ModernYsmBridge.INSTANCE.store(player);
+        if (store == null || !store.isRotationOnly(hand.getBoneId()) || !store.isRotationOnly(fore.getBoneId())
+                || !ModernYsmBridge.forearmOwnsPalm(model, hand.getName())) return;
+
+        var context = left ? ItemDisplayContext.THIRD_PERSON_LEFT_HAND : ItemDisplayContext.THIRD_PERSON_RIGHT_HAND;
+        var baked = Minecraft.getInstance().getItemRenderer().getModel(stack, player.level(), player,
+                player.getId() + context.ordinal());
+        var swordSprite = BuiltInRegistries.ITEM.getKey(stack.getItem()).withPrefix("item/");
+        if (baked.isCustomRenderer() || baked.isGui3d() || !swordSprite.equals(baked.getParticleIcon().contents().name())) return;
+        var display = new PoseStack();
+        if (baked.applyTransform(context, display, left) != baked) return;
+        var grip = VrBodyFrame.swordGripOffset(display.last().pose());
+        poseStack.translate(grip.x, grip.y, grip.z);
+        int side = left ? 1 : 0;
+        if (VrBodyConfig.debugLog && Util.getMillis() - ysmvr$lastGripLog[side] >= 5000L) {
+            ysmvr$lastGripLog[side] = Util.getMillis();
+            YsmVrMod.LOGGER.info("[ysmvr][debug] swordGrip hand={} palmMesh={} offset={}", hand.getName(), fore.getName(), grip);
+        }
     }
 }

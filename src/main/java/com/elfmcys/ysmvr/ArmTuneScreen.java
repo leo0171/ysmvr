@@ -1,5 +1,7 @@
 package com.elfmcys.ysmvr;
 
+import static com.elfmcys.ysmvr.lab.Texts.tr;
+
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
@@ -51,7 +53,7 @@ public final class ArmTuneScreen extends Screen {
     private final DeltaSlider[] rightSliders = new DeltaSlider[6];
 
     public ArmTuneScreen() {
-        super(Component.literal("手臂偏移微调"));
+        super(Component.literal(tr("ysmvr.arm.arm_offsets")));
     }
 
     @Override
@@ -93,14 +95,14 @@ public final class ArmTuneScreen extends Screen {
         }
 
         int btnY = height - 54;
-        addRenderableWidget(Button.builder(Component.literal("重置本次微调"), b -> resetToOpen())
+        addRenderableWidget(Button.builder(Component.literal(tr("ysmvr.arm.undo_this_session")), b -> resetToOpen())
                 .bounds(width / 2 - 150, btnY, 140, 18).build());
-        addRenderableWidget(Button.builder(Component.literal("关闭"), b -> onClose())
+        addRenderableWidget(Button.builder(Component.literal(tr("ysmvr.main.close")), b -> onClose())
                 .bounds(width / 2 + 10, btnY, 140, 18).build());
         btnY += 22;
-        addRenderableWidget(Button.builder(Component.literal("清零左臂偏移"), b -> clearOffsets(true))
+        addRenderableWidget(Button.builder(Component.literal(tr("ysmvr.arm.zero_left_arm")), b -> clearOffsets(true))
                 .bounds(width / 2 - 150, btnY, 140, 18).build());
-        addRenderableWidget(Button.builder(Component.literal("清零右臂偏移"), b -> clearOffsets(false))
+        addRenderableWidget(Button.builder(Component.literal(tr("ysmvr.arm.zero_right_arm")), b -> clearOffsets(false))
                 .bounds(width / 2 + 10, btnY, 140, 18).build());
     }
 
@@ -255,21 +257,21 @@ public final class ArmTuneScreen extends Screen {
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         renderBackground(graphics);
-        graphics.drawCenteredString(font, "手臂偏移手动微调（显示当前绝对值，实时保存）", width / 2, 6, COLOR_TITLE);
-        graphics.drawCenteredString(font, "旋转 ±180° / 位置 ±16 模型单位（1 格=16）；重新打开会读回当前值；校准会覆盖旋转偏移",
+        UiText.center(graphics, font, tr("ysmvr.arm.arm_offsets_absolute_values_saved_live"), width / 2, 6, COLOR_TITLE);
+        UiText.center(graphics, font, tr("ysmvr.arm.rotation_180_position_16_1_block_calibration"),
                 width / 2, 20, COLOR_DIM);
-        String leftName = leftPrimary == null ? "（无）" : leftPrimary.boneName;
-        String rightName = rightPrimary == null ? "（无）" : rightPrimary.boneName;
-        graphics.drawString(font, "左臂（OFF_HAND）主骨骼: " + leftName, width / 2 - 160, 40, COLOR_SIDE);
-        graphics.drawString(font, "右臂（MAIN_HAND）主骨骼: " + rightName, width / 2 + 10, 40, COLOR_SIDE);
-        graphics.drawString(font, "覆盖: " + boneNames(leftBindings) + " | " + boneNames(rightBindings),
+        String leftName = leftPrimary == null ? tr("ysmvr.arm.none") : leftPrimary.boneName;
+        String rightName = rightPrimary == null ? tr("ysmvr.arm.none") : rightPrimary.boneName;
+        graphics.drawString(font, tr("ysmvr.arm.left_off_hand_bone") + leftName, width / 2 - 160, 40, COLOR_SIDE);
+        graphics.drawString(font, tr("ysmvr.arm.right_main_hand_bone") + rightName, width / 2 + 10, 40, COLOR_SIDE);
+        graphics.drawString(font, tr("ysmvr.arm.override") + boneNames(leftBindings) + " | " + boneNames(rightBindings),
                 width / 2 - 150, height - 76, COLOR_DIM);
         super.render(graphics, mouseX, mouseY, partialTick);
     }
 
     private static String boneNames(List<VrBindings.Binding> bindings) {
         if (bindings.isEmpty()) {
-            return "（无匹配骨骼）";
+            return tr("ysmvr.arm.no_matching_bone");
         }
         var sb = new StringBuilder();
         for (var b : bindings) {
@@ -307,7 +309,7 @@ public final class ArmTuneScreen extends Screen {
                 case 1 -> "Y";
                 default -> "Z";
             };
-            String label = (left ? "左" : "右") + "臂 " + (position ? "位置" : "旋转") + axisName + ": ";
+            String label = (left ? tr("ysmvr.arm.left") : tr("ysmvr.arm.right")) + tr("ysmvr.arm.arm") + (position ? tr("ysmvr.arm.position") : tr("ysmvr.arm.rotation")) + axisName + ": ";
             double shown = degrees(this.value, index);
             setMessage(Component.literal(label + (position
                     ? String.format(Locale.ROOT, "%+.2f", shown)

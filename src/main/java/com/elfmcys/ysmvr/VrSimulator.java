@@ -1,5 +1,7 @@
 package com.elfmcys.ysmvr;
 
+import static com.elfmcys.ysmvr.lab.Texts.tr;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.commands.CommandSourceStack;
@@ -67,7 +69,7 @@ public final class VrSimulator {
     /** 向指令发送者回显当前模拟状态。 */
     public static void printStatus(CommandSourceStack source) {
         source.sendSuccess(() -> Component.literal(
-                "[ysmvr] 模拟模式：" + (enabled ? "开启" : "关闭")), false);
+                tr("ysmvr.sim.ysmvr_simulation") + (enabled ? tr("ysmvr.sim.enabled") : tr("ysmvr.main.off"))), false);
         boolean any = false;
         for (VRBodyPart part : VRBodyPart.values()) {
             // 不能用 getOrCreate：会给未设置的部位造出全零数据，
@@ -87,7 +89,7 @@ public final class VrSimulator {
         }
         if (!any) {
             source.sendSuccess(() -> Component.literal(
-                    "  （尚未设置任何部位，可用 /ysmvr sim preset 加载预设）"), false);
+                    tr("ysmvr.sim.no_points_try_ysmvr_sim_preset")), false);
         }
     }
 }

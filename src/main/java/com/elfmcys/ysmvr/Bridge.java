@@ -121,6 +121,27 @@ public interface Bridge {
      */
     float[] getBoneModelPosition(LocalPlayer player, String boneName);
 
+    /** Recessed eye midpoint in posed model coordinates, using head-local depth before rotation. */
+    default float[] getEyeViewPosition(LocalPlayer player, String headBone, float depth) { return null; }
+
+    default float[] getDrawnEyeViewPosition(LocalPlayer player, String headBone, float depth) { return null; }
+
+    /** Pivot from the live render bones, after the animator consumed the tracking overrides. */
+    default float[] getDrawnPivotPosition(LocalPlayer player, String boneName) { return null; }
+
+    default boolean hasStandingSole(LocalPlayer player, String foot) { return false; }
+
+    /** Forefoot then heel, in the same posed model units as getEyeViewPosition. */
+    default float[][] getDrawnSolePositions(LocalPlayer player, String foot) { return null; }
+
+    default float[][] getTrackedSolePositions(LocalPlayer player, String foot) { return null; }
+    default float[][] getRestSolePositions(LocalPlayer player, String foot) { return null; }
+
+    /** Use the hierarchy that the renderer actually draws, if available. */
+    default float[] getBoneModelPosition(LocalPlayer player, String boneName, boolean renderedHierarchy) {
+        return getBoneModelPosition(player, boneName);
+    }
+
     /**
      * YSM 实际渲染手持物品所用的锚点骨骼名（ModernYSM：
      * {@code AnimatedGeoModel.rightHandBones()/leftHandBones()} 路径的最后一根，
@@ -131,6 +152,10 @@ public interface Bridge {
      */
     default String getItemAnchorBone(LocalPlayer player, String boneName) {
         return null;
+    }
+
+    default boolean forearmOwnsPalm(LocalPlayer player, String handBone) {
+        return false;
     }
 
     /** 当前 YSM 模型 id（ModernYSM: ModelInfoCapability#getModelId）；不可用返回 null。 */
@@ -154,6 +179,10 @@ public interface Bridge {
      */
     default float[] getBoneParentRotation(LocalPlayer player, String boneName) {
         return null;
+    }
+
+    default float[] getBoneParentRotation(LocalPlayer player, String boneName, boolean renderedHierarchy) {
+        return getBoneParentRotation(player, boneName);
     }
 
     /** 当前全部 controller 的 name=anim 拼接（用于识别 TACZ reload/aim/inspect 等动作）。 */
@@ -188,6 +217,24 @@ public interface Bridge {
     /** 把所有非 VR store 驱动骨骼恢复初始姿态（全身躺下用）。 */
     default void restoreNonDrivenPose(LocalPlayer player) {
     }
+
+    /**
+     * Reversibly suppress animation rotation/position output for this player's full-body pose.
+     * Controllers continue evaluating, including scale channels used to hide model parts.
+     * Call with false when full-body tracking is no longer active.
+     */
+    default void setFullBodyAnimationSuppressed(LocalPlayer player, boolean suppressed) {
+    }
+
+    /**
+     * Restore live bone rotations/positions to rest for immediate pivot sampling.
+     * Does not reset animation controllers; use setFullBodyAnimationSuppressed for ongoing suppression.
+     */
+    default void stopAllAnimations(LocalPlayer player) {
+    }
+
+    /** Rest-pose joint in model coordinates with the effective bone scales applied. */
+    default float[] getRestBoneModelPosition(LocalPlayer player, String boneName) { return null; }
 
     /** 骨骼静止枢轴（模型单位，JSON 坐标系）；不可用返回 null。 */
     default float[] getBonePivot(LocalPlayer player, String boneName) {

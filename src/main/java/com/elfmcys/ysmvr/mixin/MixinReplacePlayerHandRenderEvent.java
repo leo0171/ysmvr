@@ -28,6 +28,10 @@ public final class MixinReplacePlayerHandRenderEvent {
                                               MultiBufferSource bufferSource, int packedLight,
                                               CallbackInfoReturnable<Boolean> cir) {
         net.minecraft.client.player.LocalPlayer local = player instanceof net.minecraft.client.player.LocalPlayer lp ? lp : null;
+        if (com.elfmcys.ysmvr.DetachedHands.active(local)) {
+            cir.setReturnValue(true);
+            return;
+        }
         if (!VrBodyConfig.shouldHideYsmFirstPersonArms(local)) {
             return;
         }

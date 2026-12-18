@@ -108,11 +108,18 @@ public final class VrBodyConfig {
     /** 手臂直接旋转：T 字校准后，用控制器旋转增量驱动肘 pole（实验）。 */
     public static boolean armDirectRotation = false;
     /** 直接旋转的肘 pole 是否反转（用于修正反屈）。 */
-    public static boolean armDirectPoleFlip = true;    /** 追踪模式：0=简单(无全身)，1=入门(腰+脚)，2=全身。 */
+    public static boolean armDirectPoleFlip = true;
+    /** 全身模式 Root 位置通道（实验）。 */
+    public static boolean fullBodyRootPosition = true;
+    /** 全身模式 Root 旋转通道（实验）。 */
+    public static boolean fullBodyRootRotation = true;    /** 追踪模式：0=简单(无全身)，1=入门(腰+脚)，2=全身。 */
     public static int trackingMode = 1;
 
     /** 全身躺下适配：关闭潜行/游泳动画，让全身追踪驱动模型躺下。 */
     public static boolean fullBodyLyingMode = false;
+
+    /** 全身躺/趴时停止 YSM 所有动画 controller（默认开启）。 */
+    public static boolean fullBodyStopAnimations = true;
 
     /**
      * 移动时暂停上半身动画（默认开启）：行走/奔跑时把 Head 到最顶根之间的
@@ -309,6 +316,8 @@ public final class VrBodyConfig {
         Integer rightJointMode;
         Boolean armDirectRotation;
         Boolean armDirectPoleFlip;
+        Boolean fullBodyRootPosition;
+        Boolean fullBodyRootRotation;
         Boolean hotbarOverModel; // 装箱类型：旧配置文件缺此字段时为 null → 保持默认开启
         Boolean hideModelSneakMoving; // 旧配置缺省 → 默认开启
         Boolean hideModelWhenSneaking;
@@ -317,6 +326,7 @@ public final class VrBodyConfig {
         Boolean cancelArmAnimation;
         Integer trackingMode;
         Boolean fullBodyLyingMode;
+        Boolean fullBodyStopAnimations;
         Boolean pauseUpperBodyOnMove; // 旧配置缺省 → 默认开启
         Boolean pauseUpperBodyOnHold; // 旧配置缺省 → 默认开启
         Boolean pauseLowerBodyOnHold; // 旧配置缺省 → 默认开启（Y 轴旋转暂停）
@@ -405,7 +415,17 @@ public final class VrBodyConfig {
 
     public static synchronized void setArmDirectPoleFlip(boolean value) {
         armDirectPoleFlip = value;
-    }    public static synchronized void setHideModelSneakMoving(boolean value) {
+    }
+
+    public static synchronized void setFullBodyRootPosition(boolean value) {
+        fullBodyRootPosition = value;
+    }
+
+    public static synchronized void setFullBodyRootRotation(boolean value) {
+        fullBodyRootRotation = value;
+    }
+
+    public static synchronized void setHideModelSneakMoving(boolean value) {
         hideModelSneakMoving = value;
         save();
     }
@@ -437,6 +457,11 @@ public final class VrBodyConfig {
 
     public static synchronized void setFullBodyLyingMode(boolean value) {
         fullBodyLyingMode = value;
+        save();
+    }
+
+    public static synchronized void setFullBodyStopAnimations(boolean value) {
+        fullBodyStopAnimations = value;
         save();
     }
 
@@ -550,6 +575,8 @@ public final class VrBodyConfig {
         fields.rightJointMode = rightJointMode;
         fields.armDirectRotation = armDirectRotation;
         fields.armDirectPoleFlip = armDirectPoleFlip;
+        fields.fullBodyRootPosition = fullBodyRootPosition;
+        fields.fullBodyRootRotation = fullBodyRootRotation;
         fields.hideModelSneakMoving = hideModelSneakMoving;
         fields.hideModelWhenSneaking = hideModelWhenSneaking;
         fields.hideModelCreativeFlying = hideModelCreativeFlying;
@@ -557,6 +584,7 @@ public final class VrBodyConfig {
         fields.cancelArmAnimation = cancelArmAnimation;
         fields.trackingMode = trackingMode;
         fields.fullBodyLyingMode = fullBodyLyingMode;
+        fields.fullBodyStopAnimations = fullBodyStopAnimations;
         fields.pauseUpperBodyOnMove = pauseUpperBodyOnMove;
         fields.pauseUpperBodyOnHold = pauseUpperBodyOnHold;
         fields.pauseLowerBodyOnHold = pauseLowerBodyOnHold;
@@ -611,6 +639,8 @@ public final class VrBodyConfig {
             rightJointMode = fields.rightJointMode == null ? 0 : Math.max(0, Math.min(5, fields.rightJointMode));
             armDirectRotation = fields.armDirectRotation != null && fields.armDirectRotation;
             armDirectPoleFlip = fields.armDirectPoleFlip == null || fields.armDirectPoleFlip;
+            fullBodyRootPosition = fields.fullBodyRootPosition == null || fields.fullBodyRootPosition;
+            fullBodyRootRotation = fields.fullBodyRootRotation == null || fields.fullBodyRootRotation;
             // 旧配置文件缺此字段（null）时保持默认开启
             hideModelSneakMoving = fields.hideModelSneakMoving == null
                     || fields.hideModelSneakMoving;
@@ -620,6 +650,8 @@ public final class VrBodyConfig {
             cancelArmAnimation = fields.cancelArmAnimation != null && fields.cancelArmAnimation;
             trackingMode = fields.trackingMode == null ? 1 : Math.max(0, Math.min(5, fields.trackingMode));
             fullBodyLyingMode = fields.fullBodyLyingMode != null && fields.fullBodyLyingMode;
+            fullBodyStopAnimations = fields.fullBodyStopAnimations == null
+                    || fields.fullBodyStopAnimations;
             pauseUpperBodyOnMove = fields.pauseUpperBodyOnMove == null
                     || fields.pauseUpperBodyOnMove;
             pauseUpperBodyOnHold = fields.pauseUpperBodyOnHold == null

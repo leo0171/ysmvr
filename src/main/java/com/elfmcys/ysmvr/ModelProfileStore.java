@@ -68,6 +68,9 @@ public final class ModelProfileStore {
         public Float modelScaleOverride;
         /** 每模型玩家大小覆盖（null=用全局 VrBodyConfig.playerSize）。 */
         public Float playerSizeOverride;
+        public float eyeDepth = 1f / 3f;
+        public int standingEyeLimitCm = -1; // -1 = automatic, 0 = off
+        public boolean headsetHandsOnly;
         /** 每模型的总 GUI 开关/配置快照（key = VrBodyConfig 字段名）。 */
         public Map<String, Object> bodyConfig = new LinkedHashMap<>();
 
@@ -311,9 +314,25 @@ public final class ModelProfileStore {
         return get(player, bridge).modelScaleOverride;
     }
 
-    /** 每模型玩家大小覆盖；null=用全局。 */
+    static float eyeDepth(LocalPlayer player, Bridge bridge) {
+        float depth = get(player, bridge).eyeDepth;
+        return Float.isFinite(depth) ? Math.max(0f, Math.min(1f, depth)) : 1f / 3f;
+    }
+
+    static float effectivePlayerSize(LocalPlayer player, Bridge bridge) {
+        Float override = player == null || bridge == null ? null : playerSizeOverride(player, bridge);
+        return override == null ? VrBodyConfig.playerSize : override;
+    }
+
     public static synchronized Float playerSizeOverride(LocalPlayer player, Bridge bridge) {
         return get(player, bridge).playerSizeOverride;
+    }
+
+    static synchronized void saveEffectiveSizes(LocalPlayer player, Bridge bridge) {
+        Profile p = get(player, bridge);
+        if (p.modelScaleOverride == null) p.modelScaleOverride = VrBodyConfig.modelScale;
+        if (p.playerSizeOverride == null) p.playerSizeOverride = VrBodyConfig.playerSize;
+        save();
     }
 
     public static synchronized void setModelScaleOverride(LocalPlayer player, Bridge bridge,
@@ -418,6 +437,9 @@ public final class ModelProfileStore {
         p.offItemOffsetX = 0f;
         p.offItemOffsetY = 0f;
         p.offItemOffsetZ = 0f;
+        p.eyeDepth = 1f / 3f;
+        p.standingEyeLimitCm = -1;
+        p.headsetHandsOnly = false;
         p.modelScaleOverride = null;
         p.playerSizeOverride = null;
         save();
@@ -483,6 +505,19 @@ public final class ModelProfileStore {
         save();
     }
     /** 每个模型单独一个 json 文件，便于分享。 */
+    static synchronized List<String> profileNames() {
+        load();
+        return PROFILES.keySet().stream().sorted().toList();
+    }
+
+    static synchronized void replaceFit(String key,Profile source,Path archive)throws IOException {
+        Profile existing=getByKey(key);
+        Profile replacement=ProfileTransfer.copy(source);
+        replacement.bodyConfig=VrBodyConfig.snapshot();
+        ProfileTransfer.commit(CONFIG_DIR,archive,key,existing,replacement);
+        PROFILES.put(key,replacement);
+    }
+
     public static synchronized void save() {
         try {
             Files.createDirectories(CONFIG_DIR);

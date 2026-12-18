@@ -21,6 +21,7 @@ public final class VrViewConfig {
 
     /** 是否启用视角绑定。 */
     public static boolean enabled = false;
+    public static boolean lyingEyesEnabled = true;
 
     /** 视角偏移（米，模型坐标系，随身体朝向旋转）。 */
     public static float offsetX;
@@ -39,6 +40,7 @@ public final class VrViewConfig {
 
     private static final class Fields {
         boolean enabled;
+        boolean lyingEyesEnabled = true;
         float offsetX;
         float offsetY;
         float offsetZ;
@@ -74,6 +76,7 @@ public final class VrViewConfig {
     public static synchronized void save() {
         var fields = new Fields();
         fields.enabled = enabled;
+        fields.lyingEyesEnabled = lyingEyesEnabled;
         fields.offsetX = offsetX;
         fields.offsetY = offsetY;
         fields.offsetZ = offsetZ;
@@ -97,6 +100,7 @@ public final class VrViewConfig {
                 return;
             }
             enabled = fields.enabled;
+            lyingEyesEnabled = fields.lyingEyesEnabled;
             offsetX = fields.offsetX;
             offsetY = fields.offsetY;
             offsetZ = fields.offsetZ;

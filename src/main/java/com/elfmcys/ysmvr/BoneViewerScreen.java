@@ -1,5 +1,7 @@
 package com.elfmcys.ysmvr;
 
+import static com.elfmcys.ysmvr.lab.Texts.tr;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -24,17 +26,17 @@ import java.util.Map;
 public final class BoneViewerScreen extends Screen {
 
     /** VR 绑定组定义，与 VivecraftPoseTracker 的映射表保持一致。 */
-    private static final String[][] VR_GROUPS = {
-            {"头部", "Head"},
-            {"右手", "RightHand"},
-            {"左手", "LeftHand"},
-            {"身体", "UpBody"},
-            {"右脚", "RightFoot"},
-            {"左脚", "LeftFoot"},
-            {"右膝", "RightLowerLeg"},
-            {"左膝", "LeftLowerLeg"},
-            {"右肘", "RightForeArm"},
-            {"左肘", "LeftForeArm"},
+    private final String[][] VR_GROUPS = {
+            {tr("ysmvr.bind.head"), "Head"},
+            {tr("ysmvr.joint.r_hand"), "RightHand"},
+            {tr("ysmvr.joint.l_hand"), "LeftHand"},
+            {tr("ysmvr.lab.body"), "UpBody"},
+            {tr("ysmvr.joint.r_foot"), "RightFoot"},
+            {tr("ysmvr.joint.l_foot"), "LeftFoot"},
+            {tr("ysmvr.joint.r_knee"), "RightLowerLeg"},
+            {tr("ysmvr.joint.l_knee"), "LeftLowerLeg"},
+            {tr("ysmvr.joint.r_elbow"), "RightForeArm"},
+            {tr("ysmvr.joint.l_elbow"), "LeftForeArm"},
     };
 
     private static final int LEFT_X = 8;
@@ -67,7 +69,7 @@ public final class BoneViewerScreen extends Screen {
     private String footerText = "";
 
     public BoneViewerScreen() {
-        super(Component.literal("YSM 骨骼查看器"));
+        super(Component.literal(tr("ysmvr.bones.ysm_bone_viewer")));
     }
 
     @Override
@@ -83,7 +85,7 @@ public final class BoneViewerScreen extends Screen {
         renderBackground(graphics);
 
         if (bridge == null || player == null) {
-            graphics.drawCenteredString(font, "YSM 不可用", width / 2, height / 2 - 10, 0xFFFF5555);
+            UiText.center(graphics, font, tr("ysmvr.bind.ysm_unavailable"), width / 2, height / 2 - 10, 0xFFFF5555);
             return;
         }
 
@@ -106,7 +108,7 @@ public final class BoneViewerScreen extends Screen {
             selectedGroup = -1;
         }
 
-        graphics.drawCenteredString(font, "YSM 骨骼查看器（共 " + rows.size() + " 骨骼）",
+        UiText.center(graphics, font, tr("ysmvr.bones.ysm_bones") + rows.size() + tr("ysmvr.bones.total"),
                 width / 2, 8, COLOR_TITLE);
 
         // ── 模型预览（右侧）──
@@ -129,7 +131,7 @@ public final class BoneViewerScreen extends Screen {
         com.mojang.blaze3d.systems.RenderSystem.defaultBlendFunc();
         com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
         if (!previewOk) {
-            graphics.drawString(font, "（模型预览不可用）", previewX + 8, previewY + 8, 0xFFFF5555);
+            graphics.drawString(font, tr("ysmvr.bones.no_preview"), previewX + 8, previewY + 8, 0xFFFF5555);
         }
 
         // ── 左列：分组（带滚动）──
@@ -137,7 +139,7 @@ public final class BoneViewerScreen extends Screen {
         int leftRows = 1 + displayGroups.size();
         scrollLeft = Math.min(scrollLeft, Math.max(0, leftRows * ROW_H - visibleHeight));
         int groupY = TOP_Y - scrollLeft;
-        drawGroupRow(graphics, mouseX, mouseY, -1, groupY, "全部骨骼树",
+        drawGroupRow(graphics, mouseX, mouseY, -1, groupY, tr("ysmvr.bones.bone_tree"),
                 selectedGroup < 0, hoveredGroup == -1);
         for (int i = 0; i < displayGroups.size(); i++) {
             groupY += ROW_H;
@@ -177,7 +179,7 @@ public final class BoneViewerScreen extends Screen {
                 }
             }
             if (list.isEmpty()) {
-                graphics.drawString(font, "（模型中没有该组骨骼）", TREE_X, TOP_Y, 0xFFFF5555);
+                graphics.drawString(font, tr("ysmvr.bones.group_missing"), TREE_X, TOP_Y, 0xFFFF5555);
             } else {
                 int y = TOP_Y - scrollTree;
                 for (var row : list) {
@@ -196,7 +198,7 @@ public final class BoneViewerScreen extends Screen {
         graphics.fill(0, height - FOOTER_H, width, height, COLOR_BG);
         footerText = hoveredBone != null
                 ? formatBoneDetail(hoveredBone)
-                : "悬停骨骼（列表或模型）查看实时数值 | 左键选分组 | 滚轮滚动 | 拖拽旋转模型 | Esc 关闭";
+                : tr("ysmvr.bones.hover_for_values_click_group_scroll_drag");
         graphics.drawString(font, footerText, 8, height - FOOTER_H + 3, 0xFFEEEEEE);
 
         if (hoveredBone != null) {
@@ -360,11 +362,11 @@ public final class BoneViewerScreen extends Screen {
     private static String formatBoneDetail(Bridge.BoneRow row) {
         return row.name()
                 + "\nID: " + row.id()
-                + "\n旋转: " + deg(row.rotX()) + "°, " + deg(row.rotY()) + "°, " + deg(row.rotZ()) + "°"
-                + "\n位置: " + f1(row.posX()) + ", " + f1(row.posY()) + ", " + f1(row.posZ())
-                + "\n缩放: " + f2(row.scaleX()) + ", " + f2(row.scaleY()) + ", " + f2(row.scaleZ())
-                + (row.parent().isEmpty() ? "" : "\n父级: " + row.parent())
-                + (row.overridden() ? "\n[覆盖中]" : "");
+                + tr("ysmvr.bones.rotation") + deg(row.rotX()) + "°, " + deg(row.rotY()) + "°, " + deg(row.rotZ()) + "°"
+                + tr("ysmvr.bones.position") + f1(row.posX()) + ", " + f1(row.posY()) + ", " + f1(row.posZ())
+                + tr("ysmvr.bones.scale") + f2(row.scaleX()) + ", " + f2(row.scaleY()) + ", " + f2(row.scaleZ())
+                + (row.parent().isEmpty() ? "" : tr("ysmvr.bones.parent") + row.parent())
+                + (row.overridden() ? tr("ysmvr.bones.overridden") : "");
     }
 
     private static String deg(float rad) {

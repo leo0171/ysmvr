@@ -6,6 +6,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix3f;
+import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.vivecraft.api.client.Tracker;
@@ -90,6 +91,7 @@ public final class VivecraftPoseTracker implements Tracker {
      * 不用整表清除，避免误删头部隐藏的 scale 覆盖与调试指令的覆盖。
      */
     private final Set<Integer> frozenBones = new HashSet<>();
+    private final Map<Integer, PoseOverrideStore.BonePose> standingAnkles = new HashMap<>();
     private final Set<Integer> armStretchBones = new HashSet<>();
     private final Set<Integer> armExtendedBones = new HashSet<>();
     private boolean footTrackingSuppressed;
@@ -114,9 +116,13 @@ public final class VivecraftPoseTracker implements Tracker {
     private final java.util.Set<String> lyingRootBones = new java.util.HashSet<>();
     private static int lyingLogCounter;
     private static int fullBodyRootLog;
+    private LocalPlayer fullBodyOwner;
+    private Bridge fullBodyBridge;
+    private PoseOverrideStore fullBodyStore;
 
     private final org.joml.Matrix3f lyingRootMatrix = new org.joml.Matrix3f();
     private boolean lyingRootActive;
+    private boolean lyingRootHorizontal;
     private final java.util.Set<Integer> lyingRootIds = new java.util.HashSet<>();    private final Map<String, Vector3f> trackedArmDirs = new HashMap<>();
     private final Map<String, Vec3> trackedElbowPos = new HashMap<>();
     private VRBodyPartData pendingElbowData;
@@ -267,6 +273,10 @@ public final class VivecraftPoseTracker implements Tracker {
 
     @Override
     public void activeProcess(LocalPlayer player) {
+        StandingGround.resetFrame();
+        clearStandingAnkles();
+        LyingEyeView.clear();
+        VrBodyFrame.clear();
         VRClientAPI api = null;
         try {
             api = VRClientAPI.instance();
@@ -282,21 +292,42 @@ public final class VivecraftPoseTracker implements Tracker {
             pose = api.getWorldRenderPose();
         }
         if (pose == null) {
+            releaseFullBody();
             return;
         }
         var bridge = ActiveBridge.get();
         if (bridge == null) {
+            releaseFullBody();
             return;
         }
         var store = bridge.store(player);
         if (store == null) {
+            releaseFullBody();
             return;
         }
+        final int trackMode = Math.max(0, Math.min(5, VrBodyConfig.trackingMode));
+        var headData = pose.getBodyPartData(VRBodyPart.HEAD);
+        var waistData = pose.getBodyPartData(VRBodyPart.WAIST);
+        boolean fullBodyActive = trackMode == 5 && FullBodyCalibration.valid()
+                && VRBodyPart.WAIST.availableInMode(pose.getFBTMode())
+                && headData != null && headData.getPos() != null
+                && waistData != null && waistData.getPos() != null
+                && !player.isPassenger() && !player.isSleeping() && !player.isAutoSpinAttack();
+        if (!fullBodyActive || fullBodyOwner != player || fullBodyBridge != bridge) {
+            releaseFullBody();
+        }
+        if (fullBodyActive) {
+            fullBodyOwner = player;
+            fullBodyBridge = bridge;
+            fullBodyStore = store;
+        }
+        boolean suppressFullBodyAnimations = fullBodyActive && VrBodyConfig.fullBodyStopAnimations;
+        bridge.setFullBodyAnimationSuppressed(player, suppressFullBodyAnimations);
         // 轮盘/额外动画（变身、乱舞、舞蹈等）播放期间，或本地玩家挥击（攻击动画）
         // 期间：撤掉 VR 姿态覆盖，让 YSM 动画完整播放。检测与结束由 YSM 自身的
         // isModelSwitching 状态 / 挥击状态决定。攻击时头部仍由 VR（HMD）驱动，
         // 见下方 suspendKind==2 的处理。
-        boolean ysmAnimation = bridge.isPlayingYsmAnimation(player);
+        boolean ysmAnimation = !suppressFullBodyAnimations && bridge.isPlayingYsmAnimation(player);
         if (ysmAnimation && bridge.isYsmAnimationHolding(player)) {
             // hold_on_last_frame 动画已播完正在定格（如酒狐鼓掌 extra2）：
             // v0.2.17 起不再循环播放（用户明确要求"鼓掌之类的不要循环了"），
@@ -304,7 +335,7 @@ public final class VivecraftPoseTracker implements Tracker {
             bridge.endYsmAnimation(player);
             ysmAnimation = false;
         }
-        boolean attackAnimation = !ysmAnimation
+        boolean attackAnimation = !suppressFullBodyAnimations && !ysmAnimation
                 && VrBodyConfig.attackAnimationEnabled && isAttacking(player);
         byte suspendKind = ysmAnimation ? (byte) 1 : attackAnimation ? (byte) 2 : (byte) 0;
         if (suspendKind != vrSuspendedKind) {
@@ -357,12 +388,9 @@ public final class VivecraftPoseTracker implements Tracker {
         // Δ 补偿与自定义 bodyYaw 冲突会引发身体部位异常旋转。──
         VanillaVrPoseSource.Pose vpose = VanillaVrPoseSource.capture(player);
 
-        var headData = pose.getBodyPartData(VRBodyPart.HEAD);
-
         // ── 身体朝向：有腰用腰；无腰用 HMD（平滑稳定，避免 vpose.bodyYaw 在
         // 正面→左侧过渡时因手臂姿态变化产生跳变，导致头部翻转）。──
         float bodyYaw;
-        var waistData = pose.getBodyPartData(VRBodyPart.WAIST);
         Float bodyTargetYaw = null;
         if (waistData != null) {
             bodyTargetYaw = (float) waistData.getYaw();
@@ -525,14 +553,17 @@ public final class VivecraftPoseTracker implements Tracker {
 
         // 先收集本帧所有"将被驱动"的骨骼名：上臂虚拟半程驱动只在这些骨骼
         // 没有被别的部位驱动时补位（避免与已绑定的上臂追踪数据冲突）
+        VrBindings.applyTrackingLayout(trackMode);
         var snapshot = VrBindings.snapshot();
-        int modeValue = Math.max(0, Math.min(4, VrBodyConfig.trackingMode));
-        VrBindings.applyTrackingLayout(modeValue);
-        final int trackMode = modeValue;
+        VRPose room = fullBodyActive && !simEnabled && api != null ? api.getLatestRoomPose() : null;
+        boolean fullBodyLying = fullBodyActive && (room != null
+                ? fullBodyLyingNow(room, room.getBodyPartData(VRBodyPart.HEAD), room.getBodyPartData(VRBodyPart.WAIST), 0)
+                : fullBodyLyingNow(pose, headData, waistData, player.getPosition(Minecraft.getInstance().getFrameTime()).y));
         // 移动时暂停脚追，交还 YSM walk/run；停止且移动过渡结束后恢复脚追。
         boolean footMode = trackMode >= 1;
                 boolean movingNow = player.getDeltaMovement().horizontalDistanceSqr() > 2.5e-3
-                || Math.abs(player.zza) > 1.0e-4f || Math.abs(player.xxa) > 1.0e-4f;        if (VrBodyConfig.moveAnimationEnabled && footMode) {
+                || Math.abs(player.zza) > 1.0e-4f || Math.abs(player.xxa) > 1.0e-4f;
+        if (VrBodyConfig.moveAnimationEnabled && footMode && !fullBodyActive) {
             if (movingNow) {
                 if (!footTrackingSuppressed) {
                     footTrackingSuppressed = true;
@@ -558,7 +589,11 @@ public final class VivecraftPoseTracker implements Tracker {
                         || e.getKey() == VRBodyPart.RIGHT_KNEE
                         || e.getKey() == VRBodyPart.LEFT_KNEE);
             }
-        }        snapshot.entrySet().removeIf(e -> !trackingPartAllowed(e.getKey(), trackMode));
+        } else if (fullBodyActive) {
+            footTrackingSuppressed = false;
+            footTrackingRestoreTicks = 0;
+        }
+        snapshot.entrySet().removeIf(e -> !trackingPartAllowed(e.getKey(), trackMode));
         rawClassified.entrySet().removeIf(e -> !trackingPartAllowed(e.getKey(), trackMode));
         Set<String> drivenBones = new HashSet<>();
         for (var entry : snapshot.entrySet()) {
@@ -598,7 +633,8 @@ public final class VivecraftPoseTracker implements Tracker {
         boolean attackActive = isAttacking(player)
                 || attackRawLower.contains("swing") || attackRawLower.contains("attack")
                 || attackRawLower.contains("sword") || attackRawLower.contains("melee");
-        boolean attackSuppress = !VrBodyConfig.attackAnimationEnabled && attackActive;
+        boolean attackSuppress = !suppressFullBodyAnimations
+                && !VrBodyConfig.attackAnimationEnabled && attackActive;
         if (attackSuppress) {
             // 无攻击动画：直接取消 YSM 的挥击 controller，比冻结骨骼更彻底。
             bridge.suppressAttackAnimation(player);
@@ -647,6 +683,21 @@ public final class VivecraftPoseTracker implements Tracker {
         applyForcedItemOffsets(player, store, bridge);
         applyMovementPositionLock(player, store, bridge, null);
 
+        // Lying mode solves local joints against its own body frame.
+        // Standing mode 5 continues using the established aim/IK path below.
+        if (fullBodyLying && VrBodyConfig.fullBodyRootRotation) {
+            applyFullBodyRoot(player, store, bridge, headData, waistData, pose, true,
+                    bodyYaw, scaleXZ, scaleY, drivenBones);
+            VrCalibration.endFrameCapture();
+            if (LyingEyeView.active()) {
+                smoothedX = smoothedY = smoothedZ = 0;
+            } else {
+                applyView(headData, bodyYaw, headModelPos, dt, scaleXZ, scaleY);
+            }
+            applyScale(headModelPos, dt, scaleY);
+            return;
+        }
+
         // ── 按绑定配置驱动骨骼（一个 VR 部位可绑多根骨骼）──
         Set<String> copiedBones = new HashSet<>();
         for (var entry : snapshot.entrySet()) {
@@ -658,16 +709,9 @@ public final class VivecraftPoseTracker implements Tracker {
             // 瞄准路径（方向+位置定向，长期实测验证，过 90° 正常）
             boolean hand = part == VRBodyPart.MAIN_HAND || part == VRBodyPart.OFF_HAND;
             VanillaVrPoseSource.Part vpart = vpose != null ? vanillaPart(part) : null;
-            // 原版复制会让前臂浮空，先回到自研 aim。
-            boolean copyPart = false;
             for (var binding : entry.getValue()) {
                 if (nativeHeadMode && part == VRBodyPart.HEAD) {
                     // 原生模式：不写 Head，完全交给 YSM 原生头部追踪
-                    continue;
-                }
-                if (copyPart && applyVanillaBone(player, store, bridge, binding, vpose, vpart,
-                        deltaYaw, bodyYaw)) {
-                    copiedBones.add(binding.boneName);
                     continue;
                 }
                 if (part == VRBodyPart.HEAD && headData != null
@@ -721,10 +765,10 @@ public final class VivecraftPoseTracker implements Tracker {
                 if (hand) {
                     VRBodyPart elbowPart = useBinding.boneName.toLowerCase(java.util.Locale.ROOT).contains("left")
                             ? VRBodyPart.LEFT_ELBOW : VRBodyPart.RIGHT_ELBOW;
-                    if (trackMode >= 4 && !VrBodyConfig.armDirectRotation && pose.getBodyPartData(elbowPart) != null
+                    if (trackMode == 4 && !VrBodyConfig.armDirectRotation && pose.getBodyPartData(elbowPart) != null
                             && applyTrackedArm(player, store, bridge, useBinding, data,
                             pose.getBodyPartData(elbowPart), bodyYaw, scaleXZ, scaleY,
-                            drivenBones, vpose, trackMode >= 4)) {
+                            drivenBones, vpose, true)) {
                         copiedBones.add(useBinding.boneName);
                         copiedBones.add(useBinding.boneName.replace("ForeArm", "Arm"));
                         continue;
@@ -753,14 +797,14 @@ boolean lyingNow = VrBodyConfig.fullBodyLyingMode
                             || (waistData != null && waistData.getPos() != null
                             && waistData.getPos().y - player.getY() < 0.6
                             && headData != null && headData.getPos() != null
-                            && headData.getPos().y - player.getY() < 0.9));                    if (part == VRBodyPart.WAIST && VrBodyConfig.trackingMode == 5
-                            && FullBodyCalibration.valid() && headData != null) {
-                        applyFullBodyRoot(player, store, bridge, headData, waistData, pose,
+                            && headData.getPos().y - player.getY() < 0.9));
+                    if (part == VRBodyPart.WAIST && fullBodyActive) {
+                        applyFullBodyRoot(player, store, bridge, headData, waistData, pose, fullBodyLying,
                                 bodyYaw, scaleXZ, scaleY, drivenBones);
-                    } else if (part == VRBodyPart.WAIST && lyingNow) {
+                    } else if (part == VRBodyPart.WAIST && lyingNow && trackMode != 5) {
                         applyLyingRoots(player, store, bridge, data, headData, pose, bodyYaw, scaleXZ, scaleY, drivenBones);
                     } else if (part == VRBodyPart.WAIST
-                            && (VrBodyConfig.fullBodyLyingMode || VrBodyConfig.trackingMode == 5)) {
+                            && (VrBodyConfig.fullBodyLyingMode || trackMode == 5)) {
                         clearLyingRoots(player, store, bridge);
                     }                }
             }
@@ -796,8 +840,100 @@ boolean lyingNow = VrBodyConfig.fullBodyLyingMode
         applyLyingRootCompensation(player, store, bridge);
         applyMovementPositionLock(player, store, bridge, drivenBones);
 
-        if (VrCalibration.isCapturing() && VrBodyConfig.trackingMode == 5) {
+        if (fullBodyActive && !fullBodyLying && !simEnabled) {
+            var rotation = new Quaternionf();
+            var profile = ModelProfileStore.effectiveRotation(player, bridge);
+            if (profile != null) rotation.rotationYXZ((float) Math.toRadians(profile[1]),
+                    (float) Math.toRadians(profile[0]), (float) Math.toRadians(profile[2]));
+            rotation.rotateY((float) Math.PI - bodyYaw);
+            String key = ModelProfileStore.currentKey(player, bridge);
+            boolean grounded = player.onGround() && !player.isInWater() && !player.isFallFlying()
+                    && !player.getAbilities().flying && !VrCalibration.isCapturing();
+            Vec3 entity = player.getPosition(Minecraft.getInstance().getFrameTime());
+            float ws = trackingScale();
+            double waistDrop = FullBodyCalibration.standingWaistAboveFeet(ws) - (waistData.getPos().y - entity.y);
+            var leftFoot = trackedPart(pose, VRBodyPart.LEFT_FOOT);
+            var rightFoot = trackedPart(pose, VRBodyPart.RIGHT_FOOT);
+            var frame = VrViewHook.currentRenderData() instanceof org.vivecraft.client_vr.VRData vr ? vr : null;
+            Vec3 floorOrigin = frame == null || frame.origin == null ? entity : new Vec3(frame.origin.x, entity.y, frame.origin.z);
+            Vec3 leftPos = relativeFoot(leftFoot, floorOrigin), rightPos = relativeFoot(rightFoot, floorOrigin);
+            double leftHeight = leftPos == null ? Double.NaN : leftPos.y;
+            double rightHeight = rightPos == null ? Double.NaN : rightPos.y;
+            Matrix4f outer = grounded ? StandingGround.begin(player, key, frame == null ? 0 : frame.rotation_radians, ws) : null;
+            if (outer != null && leftPos != null && rightPos != null
+                    && StandingGround.hasFlatGround(player, floorOrigin.add(leftPos.x, 0, leftPos.z))
+                    && StandingGround.hasFlatGround(player, floorOrigin.add(rightPos.x, 0, rightPos.z))) {
+                StandingGround.updateSquatDrift(leftPos, rightPos, waistDrop, ws);
+            } else StandingGround.updateSquatDrift(null, null, waistDrop, ws);
+            float leftLevel = StandingGround.soleLevelWeight(leftHeight, ws);
+            float rightLevel = StandingGround.soleLevelWeight(rightHeight, ws);
+            applyStandingAnkle(player, bridge, store, leftFoot, key, true, rotation, scaleXZ, scaleY, leftLevel, drivenBones, frozenThisFrame);
+            applyStandingAnkle(player, bridge, store, rightFoot, key, false, rotation, scaleXZ, scaleY, rightLevel, drivenBones, frozenThisFrame);
+            if (outer != null) {
+                var entityInRoom = entity.subtract(floorOrigin);
+                var leftLeg = standingLeg(player, bridge, true, leftPos);
+                var rightLeg = standingLeg(player, bridge, false, rightPos);
+                var left = groundContact(player, bridge, leftLeg, leftPos, outer, entity, entityInRoom, true, waistDrop, ws, rightHeight);
+                var right = groundContact(player, bridge, rightLeg, rightPos, outer, entity, entityInRoom, false, waistDrop, ws, leftHeight);
+                if (left == null) StandingGround.leftPlant.clear();
+                if (right == null) StandingGround.rightPlant.clear();
+                float sharedLift = left == null || right == null ? 0 : StandingGround.sharedSoleLift(
+                        left.soleHeight, right.soleHeight, left.trackerHeight, right.trackerHeight);
+                if (left != null && right != null) sharedLift *= Math.min(left.limit, right.limit);
+                float lw = left == null ? 0 : left.weight(sharedLift);
+                float rw = right == null ? 0 : right.weight(sharedLift);
+                float shift = StandingGround.supportShift(left == null ? 0 : left.soleHeight,
+                        right == null ? 0 : right.soleHeight, sharedLift, lw, rw);
+                float support = Math.min(lw, rw);
+                int eyeLimit = ModelProfileStore.getByKey(key).standingEyeLimitCm;
+                if (support > 0 && eyeLimit != 0 && !player.isCrouching()) {
+                    var heads = VrBindings.get(VRBodyPart.HEAD);
+                    String head = heads == null || heads.isEmpty() ? "Head" : heads.get(0).boneName;
+                    var eye = bridge.getEyeViewPosition(player, head, ModelProfileStore.eyeDepth(player, bridge));
+                    Vec3 nativeEye = LyingEyeView.nativeCenter(VrViewHook.currentRenderData());
+                    if (eye != null && nativeEye != null) {
+                        var modelEye = outer.transformPosition(VrBodyFrame.scaledPivot(eye, 1, 1));
+                        shift = StandingGround.lowerForEyes(modelEye.y, nativeEye.y - entity.y, eyeLimit, support, waistDrop, ws);
+                    }
+                }
+                float follow = StandingGround.waistWeight(sharedLift, support);
+                if (left != null && right != null) follow = Math.max(follow, Math.min(left.planted, right.planted));
+                if (follow > 0) {
+                    var down = StandingGround.localVertical(outer, -1);
+                    float l = left.waistShift(player, bridge, outer, down, waistDrop);
+                    float r = right.waistShift(player, bridge, outer, down, waistDrop);
+                    if (Float.isFinite(l) && Float.isFinite(r)) shift = StandingGround.followWaist(follow, l, r);
+                    else follow = 0;
+                }
+                for (var leg : new StandingLeg[]{leftLeg, rightLeg}) {
+                    if (leg == null || leg.ankle == null) continue;
+                    boolean isLeft = leg == leftLeg;
+                    var contact = isLeft ? left : right;
+                    var target = leg.ankle;
+                    if (contact != null) {
+                        float weight = contact.weight(sharedLift);
+                        float dy = StandingGround.ankleAdjustment(contact.soleHeight, weight, sharedLift, follow, contact.planted, shift);
+                        target = StandingGround.localVertical(outer, dy).add(contact.target);
+                    } else if (!drivenBones.contains(leg.chain.thigh) || !drivenBones.contains(leg.chain.shin)) continue;
+                    var foot = isLeft ? leftFoot : rightFoot;
+                    var knee = trackedPart(pose, isLeft ? VRBodyPart.LEFT_KNEE : VRBodyPart.RIGHT_KNEE);
+                    var footToKnee = knee == null || knee.getPos() == null ? null
+                            : new Matrix4f(outer).invertAffine().transformDirection(knee.getPos().subtract(foot.getPos()).toVector3f());
+                    var other = isLeft ? rightLeg : leftLeg;
+                    boolean outwardNegativeX = leg.hip != null && other != null && other.hip != null
+                            && Math.abs(leg.hip.x - other.hip.x) > .001f ? leg.hip.x < other.hip.x : isLeft;
+                    if (!fitStandingLeg(player, bridge, store, leg, target, footToKnee, outwardNegativeX)) continue;
+                    applyStandingAnkle(player, bridge, store, foot, key, isLeft, rotation,
+                            scaleXZ, scaleY, isLeft ? leftLevel : rightLevel, drivenBones, frozenThisFrame);
+                }
+            }
+        }
+
+        if (VrCalibration.isCapturing() && trackMode == 5) {
             captureFullBodyCalibration(player, bridge, headData, waistData, bodyYaw, scaleXZ, scaleY);
+            if (!VrBodyConfig.calibrationStandingPose && !simEnabled && api != null) {
+                sampleWingspan(player, bridge, api.getLatestRoomPose(), scaleXZ);
+            }
         }
         // 姿势校准采集帧结束（未采集到数据则继续等下一帧，超时在 tick 侧）
         VrCalibration.endFrameCapture();
@@ -811,7 +947,159 @@ boolean lyingNow = VrBodyConfig.fullBodyLyingMode
 
     @Override
     public void inactiveProcess(LocalPlayer player) {
+        clearStandingAnkles();
+        LyingEyeView.clear();
+        VrBodyFrame.clear();
+        releaseFullBody();
         // 追踪停用时保留最后一帧姿态，不主动清理覆盖
+    }
+
+    private void releaseFullBody() {
+        StandingGround.release();
+        if (fullBodyOwner == null) return;
+        fullBodyBridge.setFullBodyAnimationSuppressed(fullBodyOwner, false);
+        clearLyingRoots(fullBodyOwner, fullBodyStore, fullBodyBridge);
+        fullBodyStore.clearAllButScaleOnly();
+        frozenBones.clear();
+        fullBodyOwner = null;
+        fullBodyBridge = null;
+        fullBodyStore = null;
+    }
+
+    private void clearStandingAnkles() {
+        if (fullBodyStore != null) standingAnkles.forEach((id, written) -> {
+            if (fullBodyStore.get(id) == written && fullBodyStore.isRotationOnly(id)) fullBodyStore.clear(id);
+        });
+        standingAnkles.clear();
+    }
+
+    private static VRBodyPartData trackedPart(VRPose pose, VRBodyPart part) {
+        return part.availableInMode(pose.getFBTMode()) ? pose.getBodyPartData(part) : null;
+    }
+
+    private static Vec3 relativeFoot(VRBodyPartData data, Vec3 floorOrigin) {
+        return data == null || data.getPos() == null ? null : data.getPos().subtract(floorOrigin);
+    }
+
+    private void applyStandingAnkle(LocalPlayer player, Bridge bridge, PoseOverrideStore store, VRBodyPartData data,
+                                    String model, boolean left, Quaternionf renderRotation, float sxz, float sy, float level,
+                                    Set<String> driven, Set<Integer> frozen) {
+        if (data == null || data.getPos() == null) return;
+        var up = FullBodyCalibration.soleNormal(player, model, left, data.getRotation());
+        if (up == null) return;
+        StandingGround.levelSole(up, level);
+        var leg = lyingLegChain(player, bridge, left);
+        if (leg == null || driven.contains(leg.foot()) || !bridge.hasStandingSole(player, leg.foot())) return;
+        int id = bridge.resolveBone(player, leg.foot());
+        if (id < 0 || (store.get(id) != null && !frozen.contains(id) && store.get(id) != standingAnkles.get(id))) return;
+        float[] p = bridge.getBoneParentRotation(player, leg.foot(), true);
+        float[] rest = bridge.getBoneInitialRotation(player, leg.foot());
+        if (p == null || rest == null) return;
+        var angles = VrBodyFrame.standingAnkle(new Quaternionf(p[0], p[1], p[2], p[3]), rest,
+                renderRotation, sxz, sy, up);
+        if (angles != null) {
+            store.setFrozenRotation(id, angles.x, angles.y, angles.z);
+            standingAnkles.put(id, store.get(id));
+        }
+    }
+
+    private record StandingLeg(LegChain chain, Vector3f hip, Vector3f knee, Vector3f ankle) {}
+
+    private StandingLeg standingLeg(LocalPlayer player, Bridge bridge, boolean left, Vec3 tracker) {
+        if (tracker == null) return null;
+        var chain = lyingLegChain(player, bridge, left);
+        if (chain == null) return null;
+        var h = bridge.getBoneModelPosition(player, chain.thigh, true);
+        var k = bridge.getBoneModelPosition(player, chain.shin, true);
+        var a = bridge.getBoneModelPosition(player, chain.foot, true);
+        return new StandingLeg(chain, h == null ? null : VrBodyFrame.scaledPivot(h, 1, 1),
+                k == null ? null : VrBodyFrame.scaledPivot(k, 1, 1), a == null ? null : VrBodyFrame.scaledPivot(a, 1, 1));
+    }
+
+    private record GroundContact(StandingLeg leg, float soleHeight, double trackerHeight,
+                                 Vector3f target, float planted, float neutralHip, float limit) {
+        float weight(float sharedLift) { return Math.min(limit, StandingGround.supportWeight(trackerHeight, sharedLift)); }
+
+        float waistShift(LocalPlayer player, Bridge bridge, Matrix4f outer, Vector3f down, double waistDrop) {
+            if (!Double.isFinite(waistDrop) || leg.hip == null || leg.knee == null || leg.ankle == null) return Float.NaN;
+            float reference = neutralHip;
+            if (!Float.isFinite(reference)) {
+                var restHip = bridge.getRestBoneModelPosition(player, leg.chain.thigh);
+                var restSole = bridge.getRestSolePositions(player, leg.chain.foot);
+                if (restHip == null || restSole == null) return Float.NaN;
+                float restHeight = outer.transformPosition(VrBodyFrame.scaledPivot(restHip, 1, 1)).y;
+                float toe = outer.transformPosition(VrBodyFrame.scaledPivot(restSole[0], 1, 1)).y;
+                float heel = outer.transformPosition(VrBodyFrame.scaledPivot(restSole[1], 1, 1)).y;
+                reference = restHeight - Math.min(toe, heel);
+            }
+            float rawHip = outer.transformPosition(leg.hip, new Vector3f()).y;
+            return StandingGround.waistShift(reference, rawHip, waistDrop,
+                    StandingGround.reachableShift(leg.hip, leg.knee, leg.ankle, target, down, soleHeight));
+        }
+    }
+
+    private GroundContact groundContact(LocalPlayer player, Bridge bridge, StandingLeg leg, Vec3 tracker, Matrix4f outer,
+                                        Vec3 entity, Vec3 entityInRoom, boolean left, double waistDrop, float scale, double otherHeight) {
+        if (leg == null) return null;
+        double trackerHeight = StandingGround.contactHeight(tracker.y);
+        var plant = left ? StandingGround.leftPlant : StandingGround.rightPlant;
+        float limit = plant.stepLimit(tracker.y, otherHeight, waistDrop, scale);
+        float contactWeight = Math.min(limit, StandingGround.supportWeight(trackerHeight, 0));
+        if (contactWeight <= 0) return null;
+        if (!standingAnkles.containsKey(bridge.resolveBone(player, leg.chain.foot))) return null;
+        float[][] points = bridge.getTrackedSolePositions(player, leg.chain.foot);
+        if (points == null) return null;
+        var toe = outer.transformPosition(VrBodyFrame.scaledPivot(points[0], 1, 1));
+        var heel = outer.transformPosition(VrBodyFrame.scaledPivot(points[1], 1, 1));
+        if (!toe.isFinite() || !heel.isFinite()) return null;
+        var hip = leg.hip;
+        var knee = leg.knee;
+        var ankle = leg.ankle;
+        float sole = Math.min(toe.y, heel.y);
+        float planted = 0;
+        var target = ankle;
+        var offset = new Vector3f();
+        if (hip != null && knee != null && ankle != null) {
+            var roomAnkle = outer.transformPosition(ankle, new Vector3f()).add((float)entityInRoom.x, 0, (float)entityInRoom.z);
+            plant.observe(tracker, roomAnkle, waistDrop, scale, outer.transformPosition(hip, new Vector3f()).y, sole);
+            planted = plant.stability(tracker, scale) * contactWeight;
+            offset = plant.horizontalOffset(roomAnkle, contactWeight);
+            if (offset.lengthSquared() > 0) {
+                var inverse = new Matrix4f(outer).invertAffine();
+                target = inverse.transformDirection(new Vector3f(offset)).add(ankle);
+                float reach = StandingGround.reachableShift(hip, knee, ankle, target,
+                        inverse.transformDirection(0, -1, 0, new Vector3f()), sole);
+                if (!Float.isFinite(reach)) {
+                    plant.clear();
+                    offset.zero();
+                    planted = 0;
+                    target = ankle;
+                }
+            }
+        } else plant.clear();
+        if (!StandingGround.hasFlatGround(player, entity.add(toe.x + offset.x, 0, toe.z + offset.z))
+                || !StandingGround.hasFlatGround(player, entity.add(heel.x + offset.x, 0, heel.z + offset.z))) return null;
+        return new GroundContact(leg, sole, trackerHeight, target, planted, plant.referenceHip(), limit);
+    }
+
+    private boolean fitStandingLeg(LocalPlayer player, Bridge bridge, PoseOverrideStore store,
+                                   StandingLeg pose, Vector3f target, Vector3f footToKnee, boolean outwardNegativeX) {
+        if (pose.hip == null || pose.knee == null || pose.ankle == null) return false;
+        var leg = pose.chain;
+        int upperId = bridge.resolveBone(player, leg.thigh), lowerId = bridge.resolveBone(player, leg.shin);
+        var upper = store.get(upperId);
+        var lower = store.get(lowerId);
+        if (upper == null || lower == null) return false;
+        var p = bridge.getBoneParentRotation(player, leg.thigh, true);
+        if (p == null) return false;
+        var fitted = LyingLimbIk.fitStandingLeg(pose.hip, pose.knee, pose.ankle,
+                target, footToKnee, outwardNegativeX, new Quaternionf(p[0], p[1], p[2], p[3]),
+                new Quaternionf().setFromNormalized(new Matrix3f().rotateZ(upper.rz()).rotateY(upper.ry()).rotateX(upper.rx())),
+                new Quaternionf().setFromNormalized(new Matrix3f().rotateZ(lower.rz()).rotateY(lower.ry()).rotateX(lower.rx())));
+        if (fitted == null) return false;
+        store.setRotation(upperId, fitted.upper().x, fitted.upper().y, fitted.upper().z);
+        store.setRotation(lowerId, fitted.lower().x, fitted.lower().y, fitted.lower().z);
+        return true;
     }
 
     /** 方位模式：世界姿态 → 模型空间（弧度），叠加绑定旋转偏移。 */
@@ -855,8 +1143,6 @@ boolean lyingNow = VrBodyConfig.fullBodyLyingMode
         if (bones == null) return;
         for (String name : bones) {
             if (name == null || !isLegBoneName(name)) continue;
-            String parent = bridge.getParentBoneName(player, name);
-            if (parent != null && isLegBoneName(parent)) continue; // 链根才处理
             int id = bridge.resolveBone(player, name);
             if (id < 0) continue;
             float[] init = bridge.getBoneInitialRotation(player, name);
@@ -865,7 +1151,7 @@ boolean lyingNow = VrBodyConfig.fullBodyLyingMode
     }
     /** 躺下 Root 旋转补偿：让 store 驱动的四肢/头保持世界朝向，避免被 Root 二次旋转折叠。 */
     private void applyLyingRootCompensation(LocalPlayer player, PoseOverrideStore store, Bridge bridge) {
-        if (!lyingRootActive || lyingRootIds.isEmpty()) {
+        if (!lyingRootActive || lyingRootIds.isEmpty() || !lyingRootHorizontal) {
             return;
         }
         Matrix3f inv = new Matrix3f(lyingRootMatrix).invert();
@@ -874,7 +1160,7 @@ boolean lyingNow = VrBodyConfig.fullBodyLyingMode
         if (bones != null) {
             for (String name : bones) {
                 if (name == null) continue;
-                if (isTorsoBoneName(name) || isLegBoneName(name)) {
+                if (isTorsoBoneName(name)) {
                     int id = bridge.resolveBone(player, name);
                     if (id >= 0) exclude.add(id);
                 }
@@ -882,7 +1168,6 @@ boolean lyingNow = VrBodyConfig.fullBodyLyingMode
         }
         store.counterRotateAll(exclude, inv);
         restoreLyingTorso(player, store, bridge);
-        restoreLyingLegRoots(player, store, bridge);
     }
     private void clearLyingRoots(LocalPlayer player, PoseOverrideStore store, Bridge bridge) {
         if (!lyingRootBones.isEmpty()) {
@@ -895,6 +1180,7 @@ boolean lyingNow = VrBodyConfig.fullBodyLyingMode
             lyingRootBones.clear();
         }
         lyingRootActive = false;
+        lyingRootHorizontal = false;
         lyingRootIds.clear();
     }
     private String findFirstRootBone(LocalPlayer player, Bridge bridge) {
@@ -913,6 +1199,57 @@ boolean lyingNow = VrBodyConfig.fullBodyLyingMode
         return null;
     }
 
+    private void sampleWingspan(LocalPlayer player, Bridge bridge, VRPose room, float widthScale) {
+        if (room == null || !VRBodyPart.WAIST.availableInMode(room.getFBTMode())) return;
+        var head = room.getBodyPartData(VRBodyPart.HEAD);
+        var waist = room.getBodyPartData(VRBodyPart.WAIST);
+        var main = room.getBodyPartData(VRBodyPart.MAIN_HAND);
+        var off = room.getBodyPartData(VRBodyPart.OFF_HAND);
+        if (head == null || waist == null || main == null || off == null) return;
+        double measured = WingspanFit.roomSpan(head.getPos(), head.getDir(), waist.getPos(), main.getPos(), off.getPos());
+        if (!Double.isFinite(measured)) return;
+        var left = restArm(player, bridge, VRBodyPart.OFF_HAND);
+        var right = restArm(player, bridge, VRBodyPart.MAIN_HAND);
+        if (left == null || right == null) return;
+        // Arms and shoulder line are horizontal in the fitted T pose.
+        double model = widthScale * (left.shoulder.distance(right.shoulder) + left.length + right.length);
+        Vector3f toRight = (room.isLeftHanded() ? off.getPos().subtract(main.getPos())
+                : main.getPos().subtract(off.getPos())).toVector3f();
+        boolean joints = VRBodyPart.RIGHT_ELBOW.availableInMode(room.getFBTMode());
+        var leftElbow = joints ? room.getBodyPartData(VRBodyPart.LEFT_ELBOW) : null;
+        var rightElbow = joints ? room.getBodyPartData(VRBodyPart.RIGHT_ELBOW) : null;
+        VrCalibration.recordWingspan(ModelProfileStore.currentKey(player, bridge), model, measured,
+                leftElbow == null ? null : UpperArmAxis.sample(leftElbow.getRotation(), new Vector3f(toRight).negate()),
+                rightElbow == null ? null : UpperArmAxis.sample(rightElbow.getRotation(), toRight),
+                soleCalibrationAxis(room, VRBodyPart.LEFT_FOOT), soleCalibrationAxis(room, VRBodyPart.RIGHT_FOOT));
+    }
+
+    private static Vector3f soleCalibrationAxis(VRPose room, VRBodyPart part) {
+        var foot = part.availableInMode(room.getFBTMode()) ? room.getBodyPartData(part) : null;
+        return foot == null || foot.getPos() == null ? null
+                : UpperArmAxis.sample(foot.getRotation(), new Vector3f(0, 1, 0));
+    }
+
+    private record RestArm(Vector3f shoulder, float length) {}
+
+    private RestArm restArm(LocalPlayer player, Bridge bridge, VRBodyPart side) {
+        var chain = armChain(player, bridge, side);
+        if (chain == null) return null;
+        float[] s = bridge.getRestBoneModelPosition(player, chain.upper);
+        float[] e = bridge.getRestBoneModelPosition(player, chain.fore);
+        float[] w = bridge.getRestBoneModelPosition(player, chain.wrist);
+        if (s == null || e == null || w == null) return null;
+        var shoulder = VrBodyFrame.scaledPivot(s, 1f, 1f);
+        var elbow = VrBodyFrame.scaledPivot(e, 1f, 1f);
+        var wrist = VrBodyFrame.scaledPivot(w, 1f, 1f);
+        float upper = shoulder.distance(elbow), forearm = elbow.distance(wrist);
+        return upper > 1e-5f && forearm > 1e-5f ? new RestArm(shoulder, upper + forearm) : null;
+    }
+
+    private static float trackingScale() {
+        return VrSimulator.isEnabled() ? 1f : VRClientAPI.instance().getWorldScale();
+    }
+
     /** T 字校准时记录：模型 Root 世界位置、实体/HMD 偏移、Root 模型坐标。 */
     private void captureFullBodyCalibration(LocalPlayer player, Bridge bridge,
                                             VRBodyPartData headData, VRBodyPartData waistData,
@@ -929,89 +1266,367 @@ boolean lyingNow = VrBodyConfig.fullBodyLyingMode
         Vec3 rootM = new Vec3(-rp[0], rp[1], rp[2]);
         org.joml.Quaternionfc refRot = waistData != null && waistData.getRotation() != null
                 ? waistData.getRotation() : headData.getRotation();
-        FullBodyCalibration.record(rootWorld, entity, head, rootM, refRot);
+        FullBodyCalibration.record(rootWorld, entity, head, waistData == null ? null : waistData.getPos(), rootM, refRot, trackingScale());
         YsmVrMod.LOGGER.info("[ysmvr][debug] fullBodyCal root={} rootWorld={} entity={} head={} rootM={}",
                 root, rootWorld, entity, head, rootM);
     }
 
-    /** 全身模式 Root：站立跟实体，身体水平时跟 HMD；水平时叠加躺下旋转。 */
-    private void applyFullBodyRoot(LocalPlayer player, PoseOverrideStore store, Bridge bridge,
-                                   VRBodyPartData headData, VRBodyPartData waistData, VRPose pose,
-                                   float bodyYaw, float scaleXZ, float scaleY,
-                                   java.util.Set<String> drivenBones) {
-        if (!FullBodyCalibration.valid() || headData == null || headData.getPos() == null) {
-            return;
+    /** 找到真正承载身体/头部的顶层祖先，而不是只按名字含 root 的 dummy。 */
+    private java.util.List<String> effectiveRootBones(LocalPlayer player, Bridge bridge) {
+        var out = new java.util.LinkedHashSet<String>();
+        // 根据 verify：AllBody pose 改变后 UpBody world 仍不变，
+        // 说明实际层级里 UpBody 并不是通过 AllBody store 变换受影响。
+        // 直接优先写 UpBody（身体/头/手链的已知枢轴），再回退其它根。
+        if (bridge.resolveBone(player, "UpBody") >= 0) {
+            out.add("UpBody");
+        } else if (bridge.resolveBone(player, "AllBody") >= 0) {
+            out.add("AllBody");
+        } else if (bridge.resolveBone(player, "MAllBody") >= 0) {
+            out.add("MAllBody");
+        } else if (bridge.resolveBone(player, "Root") >= 0) {
+            out.add("Root");
+        }        if (out.isEmpty()) {
+            String scaleRoot = bridge.modelScaleBone(player);
+            if (scaleRoot != null && !scaleRoot.isBlank()
+                    && bridge.resolveBone(player, scaleRoot) >= 0) {
+                out.add(scaleRoot);
+            }
         }
+        if (!out.isEmpty()) {
+            return new java.util.ArrayList<>(out);
+        }        for (String seed : new String[]{"UpBody", "Body", "Head"}) {
+            String cur = seed;
+            int guard = 0;
+            while (cur != null && guard++ < 16 && bridge.resolveBone(player, cur) >= 0) {
+                String parent = bridge.getParentBoneName(player, cur);
+                if (parent == null || parent.isBlank()) {
+                    out.add(cur);
+                    break;
+                }
+                cur = parent;
+            }
+        }
+        if (out.isEmpty()) {
+            var roots = bridge.rootBoneNames(player);
+            if (roots != null) {
+                for (String r : roots) {
+                    if (r != null && bridge.getParentBoneName(player, r) == null
+                            && bridge.resolveBone(player, r) >= 0) {
+                        out.add(r);
+                    }
+                }
+            }
+        }
+        return new java.util.ArrayList<>(out);
+    }
+    private static boolean fullBodyLyingNow(VRPose pose, VRBodyPartData headData, VRBodyPartData waistData, double floorY) {
+        if (headData == null || headData.getPos() == null) return false;
         Vec3 head = headData.getPos();
-        Vec3 entity = player.getPosition(Minecraft.getInstance().getFrameTime());
+        Vec3 waist = waistData == null ? null : waistData.getPos();
         var lfPart = pose.getBodyPartData(VRBodyPart.LEFT_FOOT);
         var rfPart = pose.getBodyPartData(VRBodyPart.RIGHT_FOOT);
         Vec3 lf = lfPart == null ? null : lfPart.getPos();
         Vec3 rf = rfPart == null ? null : rfPart.getPos();
         Vec3 feet = lf != null && rf != null ? lf.add(rf).scale(0.5) : (lf != null ? lf : rf);
-        Vec3 base = feet != null ? feet : (waistData != null ? waistData.getPos() : head);
-        Vec3 upWorld = head.subtract(base);
-        boolean horizontal = upWorld.length() > 0.35 && Math.abs(upWorld.y) < 0.45;
-        boolean moving = player.walkAnimation.speed() > 0.05f
-                || player.getDeltaMovement().horizontalDistanceSqr() > 2.5e-3;
-        Vec3 rootWorld;
-        if (feet != null && (horizontal || !moving)) {
-            rootWorld = feet;
-        } else {
-            Vec3 off = FullBodyCalibration.entityOffset();
-            rootWorld = entity.add(off == null ? Vec3.ZERO : off);
-        }
-        if (rootWorld == null) return;
-        Vec3 desiredM = worldToModelUnits(rootWorld, entity, bodyYaw, scaleXZ, scaleY);
-        Vec3 delta = desiredM.subtract(FullBodyCalibration.rootModelCal());
-        if ((++fullBodyRootLog % 60) == 0) {
-            YsmVrMod.LOGGER.info("[ysmvr][debug] fullBodyRoot horizontal={} moving={} entity={} feet={} head={} rootWorld={} desiredM={} delta={}",
-                    horizontal, moving, entity, feet, head, rootWorld, desiredM, delta);
-        }
-        Vector3f e = new Vector3f();
-        if (horizontal) {
-            Vector3f upM = worldToModelDir(upWorld.normalize(), bodyYaw).normalize();
-            Quaternionf q = new Quaternionf().rotationTo(0f, 1f, 0f, upM.x, upM.y, upM.z);
-            Vector3f desiredF = worldToModelDir(headData.getDir(), bodyYaw);
-            Vector3f desiredPerp = new Vector3f(desiredF).sub(new Vector3f(upM).mul(desiredF.dot(upM)));
-            Vector3f currentF = q.transform(new Vector3f(0f, 0f, -1f));
-            Vector3f currentPerp = new Vector3f(currentF).sub(new Vector3f(upM).mul(currentF.dot(upM)));
-            if (desiredPerp.lengthSquared() > 1.0e-6f && currentPerp.lengthSquared() > 1.0e-6f) {
-                desiredPerp.normalize();
-                currentPerp.normalize();
-                float angle = (float) Math.atan2(upM.dot(new Vector3f(currentPerp).cross(desiredPerp)),
-                        currentPerp.dot(desiredPerp));
-                if (Float.isFinite(angle)) {
-                    q = new Quaternionf().rotationAxis(angle, upM).mul(q).normalize();
-                }
+        Vec3 base = waist != null ? waist : (feet != null ? feet : head);
+        Vec3 up = head.subtract(base);
+        double len = up.length();
+        double ratio = len > 1.0e-4 ? Math.abs(up.y) / len : 1.0;
+        return len > 0.30 && ratio < 0.55 && (head.y - floorY) < 0.95
+                && (waist == null || (waist.y - floorY) < 0.85);
+    }
+
+    /** 全身模式 Root：仅身体水平（躺/趴）时接管；站立/坐/蹲交给普通追踪。 */
+    private void applyFullBodyRoot(LocalPlayer player, PoseOverrideStore store, Bridge bridge,
+                                   VRBodyPartData headData, VRBodyPartData waistData, VRPose pose, boolean horizontal,
+                                   float bodyYaw, float scaleXZ, float scaleY,
+                                   java.util.Set<String> drivenBones) {
+        if (!FullBodyCalibration.valid() || headData == null || headData.getPos() == null) return;
+        VrBodyFrame.clear();
+        if (!lyingRootBones.isEmpty()) clearLyingRoots(player, store, bridge);
+        if (VrBodyConfig.fullBodyStopAnimations) bridge.stopAllAnimations(player);
+
+        Vec3 entity = player.getPosition(Minecraft.getInstance().getFrameTime());
+        Vec3 head = headData.getPos();
+        Vec3 waist = waistData == null ? null : waistData.getPos();
+        if (!horizontal || !VrBodyConfig.fullBodyRootRotation) {
+            if (waist == null || FullBodyCalibration.waistHeight() <= 0.05) return;
+            Vec3 rootWorld = waist.add(FullBodyCalibration.waistOffset(trackingScale()));
+            Vec3 desiredM = worldToModelUnits(rootWorld, entity, bodyYaw, scaleXZ, scaleY);
+            Vec3 delta = VrBodyConfig.fullBodyRootPosition
+                    ? desiredM.subtract(FullBodyCalibration.rootModelCal()) : Vec3.ZERO;
+            if (!Double.isFinite(delta.x) || !Double.isFinite(delta.y) || !Double.isFinite(delta.z)) return;
+            lyingRootMatrix.identity();
+            lyingRootHorizontal = false;
+            for (String name : effectiveRootBones(player, bridge)) {
+                int id = bridge.resolveBone(player, name);
+                if (id < 0) continue;
+                store.setRotationPositionOnly(id, 0f, 0f, 0f,
+                        (float) -delta.x, (float) delta.y, (float) delta.z);
+                lyingRootBones.add(name);
+                lyingRootIds.add(id);
+                if (drivenBones != null) drivenBones.add(name);
             }
-            e.set(new Matrix3f().set(q).getEulerAnglesZYX(new Vector3f()));
-            bridge.suppressAnimationsMatching(player, "sneak", "sneaking", "swim", "swimming", "crawl");
-        }
-        if (!Double.isFinite(delta.x) || !Double.isFinite(delta.y) || !Double.isFinite(delta.z)) {
+            lyingRootActive = !lyingRootIds.isEmpty();
             return;
         }
+
+        // This branch is called before, and returns before, the local bone-writing loop.
+        int cleared = store.overrides().size();
+        store.clearAllButScaleOnly();
+        var left = pose.getBodyPartData(VRBodyPart.LEFT_FOOT);
+        var right = pose.getBodyPartData(VRBodyPart.RIGHT_FOOT);
+        Vec3 lf = left == null ? null : left.getPos();
+        Vec3 rf = right == null ? null : right.getPos();
+        Vec3 feet = lf != null && rf != null ? lf.add(rf).scale(0.5) : (lf != null ? lf : rf);
+        Vector3f up = VrBodyFrame.lyingTorsoUp(waist == null ? null : head.subtract(waist).toVector3f(),
+                feet == null ? null : head.subtract(feet).toVector3f(), bodyYaw);
+        if (up == null) return;
+        Vec3 waistForward = waistData == null ? null : waistData.getDir();
+        Vector3f facing = waistForward == null ? null : VrBodyFrame.worldToRender(waistForward.toVector3f(), bodyYaw);
+        Vector3f footSpan = lf == null || rf == null ? null : VrBodyFrame.worldToRender(lf.subtract(rf).toVector3f(), bodyYaw);
+        Quaternionf orientation = VrBodyFrame.lyingOrientation(up, facing, footSpan);
+        if (VrBodyFrame.isRollFlip()) orientation.premul(new Quaternionf().rotationAxis((float) Math.PI, up));
+        if (VrBodyFrame.isYawFlip()) orientation.premul(new Quaternionf().rotationY((float) Math.PI));
+        // Profile rotation belongs on the model side, not outside the world-space target.
+        float[] profile = ModelProfileStore.effectiveRotation(player, bridge);
+        if (profile != null) {
+            orientation.rotateY((float) Math.toRadians(profile[1]))
+                    .rotateX((float) Math.toRadians(profile[0])).rotateZ((float) Math.toRadians(profile[2]));
+        }
+        if (VrBodyConfig.faceTrackingEnabled && !nativeHeadMode) {
+            Quaternionf bodyWorld = new Quaternionf().rotationY((float) Math.PI - bodyYaw).mul(orientation);
+            var bindings = VrBindings.get(VRBodyPart.HEAD);
+            if (bindings != null) for (var binding : bindings) {
+                if (binding.boneName == null) continue;
+                int id = bridge.resolveBone(player, binding.boneName);
+                if (id < 0) continue;
+                Vector3f angles = VrBodyFrame.headAngles(bodyWorld, boneParentRotation(player, bridge, binding.boneName),
+                        headData.getRotation(), (float) Math.toRadians(binding.rotX),
+                        (float) Math.toRadians(binding.rotY + VrBodyConfig.headYawOffset),
+                        (float) Math.toRadians(binding.rotZ + VrBodyConfig.headRollOffset));
+                if (angles != null) store.setFrozenRotation(id, angles.x, angles.y, angles.z);
+            }
+        }
+        // Sample after local head rotation so the body and limbs use the same eye-aligned frame.
+        int mode = VrBodyConfig.fullBodyRootPosition ? VrBodyFrame.getMode() : 2;
+        boolean useNativeView = VrViewConfig.lyingEyesEnabled && mode <= 1 && !VrSimulator.isEnabled()
+                && Minecraft.getInstance().getCameraEntity() == player;
+        Vec3 nativeEye = null;
+        String eyeBone = null;
+        float[] hp = null;
+        float depth = 0f;
+        if (useNativeView) {
+            var bindings = VrBindings.get(VRBodyPart.HEAD);
+            eyeBone = bindings == null || bindings.isEmpty() ? "Head" : bindings.get(0).boneName;
+            depth = ModelProfileStore.eyeDepth(player, bridge);
+            nativeEye = LyingEyeView.nativeCenter(VrViewHook.currentRenderData());
+            hp = bridge.getEyeViewPosition(player, eyeBone, depth);
+        }
+        boolean alignEyes = hp != null;
+        if (hp == null) hp = bridge.getBoneModelPosition(player, VrViewConfig.resolvedHeadBone());
+        if (hp == null) hp = bridge.getBoneModelPosition(player, "Head");
+        if (hp == null) return;
+        Vector3f pivot = VrBodyFrame.scaledPivot(hp, scaleXZ, scaleY);
+        Vec3 displacement = (nativeEye != null ? nativeEye : head).subtract(entity);
+        Vector3f target = VrBodyFrame.worldToRender(displacement.toVector3f(), bodyYaw);
+        if (!VrBodyConfig.fullBodyRootPosition) target.zero();
+        var frame = VrBodyFrame.solve(bodyYaw, orientation, pivot, target, mode, VrBodyFrame.getYOffset());
+        VrBodyFrame.set(frame);
+        if (useNativeView && frame != null) {
+            LyingEyeView.record(alignEyes ? eyeBone : null, entity, nativeEye != null ? nativeEye : head, depth);
+        }
+        if (frame != null && scaleXZ > 1e-5f && scaleY > 1e-5f) {
+            applyLyingArm(player, bridge, store, pose, frame, entity, scaleXZ, scaleY, false);
+            applyLyingArm(player, bridge, store, pose, frame, entity, scaleXZ, scaleY, true);
+            var waistBindings = VrBindings.get(VRBodyPart.WAIST);
+            Vector3f waistShift = new Vector3f();
+            if (waist != null && waistBindings != null && !waistBindings.isEmpty() && waistBindings.get(0).boneName != null) {
+                float[] modelWaist = bridge.getBoneModelPosition(player, waistBindings.get(0).boneName, true);
+                if (modelWaist != null) waistShift = VrBodyFrame.scaledPivot(modelWaist, 1f, 1f)
+                        .sub(frame.toModel(waist.subtract(entity).toVector3f(), scaleXZ, scaleY));
+            }
+            applyLyingLeg(player, bridge, store, pose, frame, entity, scaleXZ, scaleY, waistShift, false);
+            applyLyingLeg(player, bridge, store, pose, frame, entity, scaleXZ, scaleY, waistShift, true);
+        }
+        lyingRootActive = false;
+        if (frame != null && (++fullBodyRootLog % 60) == 0) {
+            YsmVrMod.LOGGER.info("[ysmvr][debug] bodyFrame lying mode={} roll={} yaw={} yoff={} trans={} q={} pivot={} target={} cleared={} animStop={}",
+                    mode, VrBodyFrame.isRollFlip(), VrBodyFrame.isYawFlip(), VrBodyFrame.getYOffset(),
+                    frame.translation(), frame.rotation(), pivot, target, cleared, VrBodyConfig.fullBodyStopAnimations);
+        }
+    }
+    record ArmChain(String upper, String fore, String wrist) {}
+
+    static ArmChain armChain(LocalPlayer player, Bridge bridge, VRBodyPart side) {
+        var bindings = VrBindings.get(side);
+        if (bindings == null || bindings.isEmpty()) return null;
+        String bone = ModelProfileStore.armBoneOverride(player, bridge, side);
+        if (bone == null) bone = bindings.get(0).boneName;
+        if (bone == null) return null;
+        String fore = bone.toLowerCase(java.util.Locale.ROOT).contains("forearm") ? bone
+                : findForeArmChild(bridge, player, bone);
+        if (fore == null) return null;
+        String upper = bridge.getParentBoneName(player, fore);
+        if (upper == null) return null;
+        String wrist = bridge.getItemAnchorBone(player, fore);
+        if (wrist == null || !isDescendantOf(bridge, player, wrist, fore)) {
+            wrist = findIkEndBone(bridge, player, fore);
+            if (!isDescendantOf(bridge, player, wrist, fore)) return null;
+        }
+        return new ArmChain(upper, fore, wrist);
+    }
+
+    private void applyLyingArm(LocalPlayer player, Bridge bridge, PoseOverrideStore store, VRPose pose,
+                               VrBodyFrame.Snapshot frame, Vec3 entity, float sxz, float sy, boolean left) {
+        VRBodyPart side = left ? VRBodyPart.OFF_HAND : VRBodyPart.MAIN_HAND;
+        VRBodyPart controller = left == pose.isLeftHanded() ? VRBodyPart.MAIN_HAND : VRBodyPart.OFF_HAND;
+        var hand = pose.getBodyPartData(controller);
+        if (hand == null || hand.getPos() == null) return;
+        var chain = armChain(player, bridge, side);
+        if (chain == null) return;
+        String upper = chain.upper, fore = chain.fore, wrist = chain.wrist;
+        float[] s = bridge.getBoneModelPosition(player, upper, true);
+        float[] e = bridge.getBoneModelPosition(player, fore, true);
+        float[] w = bridge.getBoneModelPosition(player, wrist, true);
+        float[] ur = bridge.getBoneLocalRotation(player, upper);
+        float[] fr = bridge.getBoneLocalRotation(player, fore);
+        int upperId = bridge.resolveBone(player, upper), foreId = bridge.resolveBone(player, fore);
+        if (s == null || e == null || w == null || ur == null || fr == null || upperId < 0 || foreId < 0) return;
+        float[] parent = bridge.getBoneParentRotation(player, upper, true);
+        var elbow = pose.getBodyPartData(left ? VRBodyPart.LEFT_ELBOW : VRBodyPart.RIGHT_ELBOW);
+        Vector3f pole = elbow == null || elbow.getPos() == null ? null
+                : frame.toModel(elbow.getPos().subtract(entity).toVector3f(), sxz, sy);
+        Vector3f worldArm = elbow == null ? null : FullBodyCalibration.upperArmDirection(player,
+                ModelProfileStore.currentKey(player, bridge), left, elbow.getRotation());
+        Vector3f upperDirection = worldArm == null ? null : frame.toModelDirection(worldArm, sxz, sy);
+        var angles = LyingLimbIk.solveArm(VrBodyFrame.scaledPivot(s, 1f, 1f), VrBodyFrame.scaledPivot(e, 1f, 1f),
+                VrBodyFrame.scaledPivot(w, 1f, 1f), frame.toModel(hand.getPos().subtract(entity).toVector3f(), sxz, sy),
+                pole, upperDirection, parent == null ? new Quaternionf() : new Quaternionf(parent[0], parent[1], parent[2], parent[3]),
+                new Quaternionf().rotationZYX(ur[2], ur[1], ur[0]), new Quaternionf().rotationZYX(fr[2], fr[1], fr[0]));
+        if (angles == null) return;
+        Vector3f u = angles.upper(), f = angles.lower();
+        store.setFrozenRotation(upperId, u.x, u.y, u.z);
+        store.setFrozenRotation(foreId, f.x, f.y, f.z);
+        applyLyingWrist(player, bridge, store, frame, wrist, fore, hand, f);
+        if (VrBodyConfig.debugLog && fullBodyRootLog % 60 == 0) {
+            float weight = angles.trackerWeight();
+            YsmVrMod.LOGGER.info("[ysmvr][debug] lyingArm side={} positionWeight={} rotationWeight={} wrist={}",
+                    left ? "left" : "right", weight, angles.rotationWeight(), wrist);
+        }
+    }
+
+    private void applyLyingWrist(LocalPlayer player, Bridge bridge, PoseOverrideStore store,
+                                 VrBodyFrame.Snapshot frame, String anchor, String forearm, VRBodyPartData hand,
+                                 Vector3f forearmAngles) {
+        if (anchor.equals(forearm) || hand.getRotation() == null) return;
+        String joint = anchor;
+        Quaternionf locatorRotation = null;
+        String parent = bridge.getParentBoneName(player, anchor);
+        float[] palmPosition = null;
+        // A coincident Hand can control the grip without moving the IK endpoint.
+        // For offset locators rotate at the IK endpoint, so turning never displaces the solved grip.
+        if (parent != null && !parent.equals(forearm) && forearm.equals(bridge.getParentBoneName(player, parent))) {
+            float[] jointPos = bridge.getBoneModelPosition(player, parent, true);
+            float[] gripPos = bridge.getBoneModelPosition(player, anchor, true);
+            float[] rotation = bridge.getBoneLocalRotation(player, anchor);
+            if (rotation != null && jointPos != null && gripPos != null &&
+                    Vector3f.distanceSquared(jointPos[0], jointPos[1], jointPos[2],
+                            gripPos[0], gripPos[1], gripPos[2]) < 1e-6f) {
+                joint = parent;
+                palmPosition = jointPos;
+                locatorRotation = new Quaternionf().rotationZYX(rotation[2], rotation[1], rotation[0]);
+            }
+        }
+        int id = bridge.resolveBone(player, joint);
+        float[] p = bridge.getBoneParentRotation(player, joint, true); // includes this frame's solved arm
+        if (id < 0 || p == null) return;
+        var parentRotation = new Quaternionf(p[0], p[1], p[2], p[3]);
+        Vector3f angles = VrBodyFrame.wristAngles(frame.rotation(), parentRotation, hand.getRotation(), locatorRotation);
+        if (angles == null) return;
+        if (palmPosition != null && bridge.forearmOwnsPalm(player, joint)) {
+            float[] elbow = bridge.getBoneModelPosition(player, forearm, true);
+            float[] rest = bridge.getBoneInitialRotation(player, joint);
+            if (elbow != null && rest != null) {
+                // The base model paints the fist on ForeArm. Roll its mesh without moving elbow or grip.
+                Vector3f axis = VrBodyFrame.scaledPivot(palmPosition, 1f, 1f).sub(VrBodyFrame.scaledPivot(elbow, 1f, 1f));
+                parentRotation.transformInverse(axis);
+                var restWrist = new Quaternionf().rotationZYX(rest[2], rest[1], rest[0]);
+                var split = VrBodyFrame.splitPalmRotation(axis, forearmAngles, angles, restWrist);
+                if (split != null) {
+                    var rolled = split.forearm();
+                    store.setFrozenRotation(bridge.resolveBone(player, forearm), rolled.x, rolled.y, rolled.z);
+                    angles = split.wrist();
+                }
+            }
+        }
+        store.setFrozenRotation(id, angles.x, angles.y, angles.z);
+    }
+
+    record LegChain(String thigh, String shin, String foot) {}
+
+    static LegChain lyingLegChain(LocalPlayer player, Bridge bridge, boolean left) {
+        var bindings = VrBindings.get(left ? VRBodyPart.LEFT_FOOT : VRBodyPart.RIGHT_FOOT);
+        if (bindings == null || bindings.isEmpty() || bindings.get(0).boneName == null) return null;
+        String bound = bindings.get(0).boneName;
+        String side = left ? "Left" : "Right";
+        String foot = side + "Foot";
+        String shin = bridge.getParentBoneName(player, foot);
+        String thigh = shin == null ? null : bridge.getParentBoneName(player, shin);
+        if (thigh != null && (bound.equals(shin) || bound.equals(thigh) || bound.equals(foot))) {
+            return new LegChain(thigh, shin, foot);
+        }
+        // Custom layouts can bind any of the three segments. Require a connected chain.
         var bones = bridge.listBones(player);
-        if (bones == null) return;
-        lyingRootBones.clear();
-        lyingRootIds.clear();
-        lyingRootMatrix.set(new Matrix3f().rotateZ(e.z).rotateY(e.y).rotateX(e.x));
-        boolean any = false;
+        if (bones == null) return null;
         for (String name : bones) {
             if (name == null) continue;
             String n = name.toLowerCase(java.util.Locale.ROOT);
-            if (!n.contains("root")) continue;
-            int id = bridge.resolveBone(player, name);
-            if (id < 0) continue;
-            store.setRotationPositionOnly(id, e.x, e.y, e.z,
-                    (float) -delta.x, (float) delta.y, (float) delta.z);
-            lyingRootBones.add(name);
-            lyingRootIds.add(id);
-            if (drivenBones != null) drivenBones.add(name);
-            any = true;
+            if ((!n.contains("foot") && !n.contains("ankle")) || n.contains("locator")) continue;
+            shin = bridge.getParentBoneName(player, name);
+            thigh = shin == null ? null : bridge.getParentBoneName(player, shin);
+            if (thigh == null) continue;
+            if (bound.equals(shin) || bound.equals(thigh) || bound.equals(name)) {
+                return new LegChain(thigh, shin, name);
+            }
         }
-        lyingRootActive = any;
+        return null;
     }
+
+    private void applyLyingLeg(LocalPlayer player, Bridge bridge, PoseOverrideStore store, VRPose pose,
+                               VrBodyFrame.Snapshot frame, Vec3 entity, float sxz, float sy, Vector3f waistShift, boolean left) {
+        VRBodyPart footPart = left ? VRBodyPart.LEFT_FOOT : VRBodyPart.RIGHT_FOOT;
+        var foot = pose.getBodyPartData(footPart);
+        if (foot == null || foot.getPos() == null) return;
+        var chain = lyingLegChain(player, bridge, left);
+        if (chain == null) return;
+        int thighId = bridge.resolveBone(player, chain.thigh), shinId = bridge.resolveBone(player, chain.shin);
+        float[] h = bridge.getBoneModelPosition(player, chain.thigh, true);
+        float[] k = bridge.getBoneModelPosition(player, chain.shin, true);
+        float[] a = bridge.getBoneModelPosition(player, chain.foot, true);
+        float[] u = bridge.getBoneLocalRotation(player, chain.thigh);
+        float[] l = bridge.getBoneLocalRotation(player, chain.shin);
+        float[] p = bridge.getBoneParentRotation(player, chain.thigh, true);
+        if (thighId < 0 || shinId < 0 || h == null || k == null || a == null || u == null || l == null || p == null) return;
+        // Retarget relative to each waist. The test avatar's pelvis sits about 0.32 m from the tracked waist.
+        Vector3f target = frame.toModel(foot.getPos().subtract(entity).toVector3f(), sxz, sy).add(waistShift);
+        var knee = pose.getBodyPartData(left ? VRBodyPart.LEFT_KNEE : VRBodyPart.RIGHT_KNEE);
+        Vector3f kneeTarget = knee == null || knee.getPos() == null ? null
+                : frame.toModel(knee.getPos().subtract(entity).toVector3f(), sxz, sy).add(waistShift);
+        var angles = LyingLimbIk.solveLeg(VrBodyFrame.scaledPivot(h, 1f, 1f), VrBodyFrame.scaledPivot(k, 1f, 1f),
+                VrBodyFrame.scaledPivot(a, 1f, 1f), target, kneeTarget, new Quaternionf(p[0], p[1], p[2], p[3]),
+                new Quaternionf().rotationZYX(u[2], u[1], u[0]), new Quaternionf().rotationZYX(l[2], l[1], l[0]));
+        if (angles == null) return;
+        var upper = angles.upper();
+        var lower = angles.lower();
+        store.setFrozenRotation(thighId, upper.x, upper.y, upper.z);
+        store.setFrozenRotation(shinId, lower.x, lower.y, lower.z);
+        if (VrBodyConfig.debugLog && fullBodyRootLog % 60 == 0) {
+            YsmVrMod.LOGGER.info("[ysmvr][debug] lyingLeg side={} kneeSource={} bones={}",
+                    left ? "left" : "right", angles.trackedPole() ? "tracker" : "estimated", chain);
+        }
+    }
+
     private void applyLyingRoots(LocalPlayer player, PoseOverrideStore store, Bridge bridge,
                                  VRBodyPartData waistData, VRBodyPartData headData, VRPose pose,
                                  float bodyYaw, float scaleXZ, float scaleY,
@@ -1072,8 +1687,8 @@ boolean lyingNow = VrBodyConfig.fullBodyLyingMode
             return;
         }
         float liftY = (float) (player.getBbHeight() * 0.3 * 16.0 / Math.max(0.001, scaleY));
-        var bones = bridge.listBones(player);
-        if (bones == null) {
+        var bones = effectiveRootBones(player, bridge);
+        if (bones.isEmpty()) {
             return;
         }
         int count = 0;
@@ -1083,9 +1698,6 @@ boolean lyingNow = VrBodyConfig.fullBodyLyingMode
                 continue;
             }
             String n = name.toLowerCase(java.util.Locale.ROOT);
-            if (!n.contains("root")) {
-                continue;
-            }
             int id = bridge.resolveBone(player, name);
             if (id >= 0) {
                 store.setRotationPositionOnly(id, e.x, e.y, e.z, 0f, liftY, 0f);
@@ -1099,6 +1711,7 @@ boolean lyingNow = VrBodyConfig.fullBodyLyingMode
         }
         if (count > 0) {
             lyingRootMatrix.set(new Matrix3f().rotateZ(e.z).rotateY(e.y).rotateX(e.x));
+            lyingRootHorizontal = true;
             lyingRootActive = true;
             debugLogKey("lying-root",
                     "lying root bones=%d upWorld=(%.2f,%.2f,%.2f) upM=(%.2f,%.2f,%.2f) rotDeg=(%.1f,%.1f,%.1f) liftY=%.2f",
@@ -2493,7 +3106,7 @@ Vector3f rawU = new Vector3f((float) upperAim[0], (float) upperAim[1], (float) u
                     float bz = (initial != null ? initial[2] : 0f) + eFore.z;
                     store.setRotation(parentId, eUpper.x, eUpper.y, eUpper.z);
                     store.setRotation(pooled, bx, by, bz);
-                    if (VrBodyConfig.armReachExtension && ikStretch[0] > 1.01f) {
+                    if (VrBodyConfig.trackingMode != 5 && VrBodyConfig.armReachExtension && ikStretch[0] > 1.01f) {
                         float extModel = (ikStretch[0] - 1.0f) * 8.0f;
                         float[] pArr = bridge.getBoneModelPosition(player, parent);
                         float[] fArr = bridge.getBoneModelPosition(player, binding.boneName);
@@ -3651,9 +4264,7 @@ Vector3f rawU = new Vector3f((float) upperAim[0], (float) upperAim[1], (float) u
      */
     private void applyScale(float[] headModelPos, double dt, float scaleY) {
         LocalPlayer local = Minecraft.getInstance().player;
-        Float sizeOverride = local == null ? null
-                : ModelProfileStore.playerSizeOverride(local, ActiveBridge.get());
-        float size = sizeOverride != null ? sizeOverride : VrBodyConfig.playerSize;
+        float size = ModelProfileStore.effectivePlayerSize(local, ActiveBridge.get());
         if (!Float.isFinite(size) || size <= 0.01f) {
             size = 1.0f;
         }
@@ -3719,9 +4330,7 @@ Vector3f rawU = new Vector3f((float) upperAim[0], (float) upperAim[1], (float) u
             // 模型头高已含"模型大小 × 玩家大小"，玩家会跟着缩放后的模型一起走。
             target = Mth.clamp(modelHeadY / eyeHeight, 0.1, 10.0);
         } else {
-            // 手动：在原 Vivecraft 世界缩放基础上按倍率缩放玩家（模型已同步乘了
-            // 同一倍率，因此模型相对玩家的观感大小不变）。
-            // Vivecraft 是正比语义，所以是 × 倍率，不是 ÷。
+            // Manual and T-pose fits are both absolute targets in world metres per room metre.
             target = Mth.clamp(size, 0.1, 10.0);
         }
 

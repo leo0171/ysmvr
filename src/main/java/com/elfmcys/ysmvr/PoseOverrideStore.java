@@ -208,6 +208,17 @@ public final class PoseOverrideStore {
         fullChannels.clear();
     }
 
+    /** 清除除 scaleOnly 外的全部覆盖；用于躺姿刚性测试，保留模型大小/隐藏缩放。 */
+    public void clearAllButScaleOnly() {
+        poses.keySet().removeIf(id -> !scaleOnly.contains(id));
+        poses.replaceAll((id, p) -> new BonePose(0, 0, 0, 0, 0, 0, p.sx(), p.sy(), p.sz()));
+        rotationOnly.clear();
+        positionOnly.clear();
+        rotationPositionOnly.clear();
+        fullChannels.clear();
+        scaleOnly.retainAll(poses.keySet());
+    }
+
     /**
      * 躺下 Root 旋转补偿：把除 root 以外所有已覆盖骨骼的本地旋转
      * 左乘 inverse(root)，使这些骨骼的世界朝向保持不变（root 旋转主要

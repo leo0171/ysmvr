@@ -70,6 +70,56 @@ legacyForge {
 // 不能继承主源集 compileClasspath（主源集又依赖桩输出，会成环）。
 configurations.stubsCompileClasspath.extendsFrom configurations.clientLegacyClasspath
 
+// Offline regression harnesses use the already configured game/mod compile dependencies.
+// No JUnit download is needed; failures throw AssertionError and fail check/build.
+sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
+sourceSets.test.runtimeClasspath += sourceSets.main.compileClasspath
+['VrBodyFrameChecks', 'ModernVrPoseControllerChecks', 'QuickSetupChecks', 'lab.MotionLabChecks', 'lab.ReplayChecks',
+ 'VrRecordingChecks', 'lab.WorkbenchChecks', 'ProfileTransferChecks', 'lab.GuideChecks', 'lab.LanguageChecks'].each { checkClass ->
+    def regression = tasks.register(checkClass.tokenize('.').last(), JavaExec) {
+        dependsOn tasks.named('testClasses')
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = "com.elfmcys.ysmvr.${checkClass}"
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    }
+    tasks.named('check') { dependsOn regression }
+}
+
+// No game/Forge dependency in the standalone application. Swing stays out of the mod jar.
+sourceSets {
+    desktop {
+        java.srcDir 'src/desktop/java'
+        compileClasspath += sourceSets.main.output
+    }
+}
+// Minecraft supplies Gson itself. Only the standalone viewer needs a bundled copy.
+dependencies {
+    desktopImplementation 'com.google.code.gson:gson:2.10.1'
+    desktopImplementation 'org.joml:joml:1.10.5'
+}
+tasks.register('desktopSimulator', Jar) {
+    from({ configurations.desktopRuntimeClasspath.collect { zipTree(it) } }) {
+        include 'com/google/gson/**'
+        include 'org/joml/**', 'META-INF/LICENSE'
+    }
+    from('desktop/GSON-LICENSE.txt') { into 'META-INF' }
+    from(sourceSets.main.output) {
+        include 'assets/ysmvr/lang/*.json'
+        include 'com/elfmcys/ysmvr/lab/**', 'com/elfmcys/ysmvr/LyingLimbIk*.class',
+                'com/elfmcys/ysmvr/VrBodyFrame*.class', 'com/elfmcys/ysmvr/LabIkAdapter*.class'
+    }
+    from sourceSets.desktop.output
+    archiveBaseName = 'YSMVR-Desktop'
+    destinationDirectory = layout.buildDirectory.dir('desktop')
+    manifest.attributes('Main-Class': 'com.elfmcys.ysmvr.lab.DesktopSimulator')
+}
+tasks.named('assemble') { dependsOn 'desktopSimulator' }
+tasks.register('installDesktopSimulator', Copy) {
+    from tasks.named('desktopSimulator')
+    into layout.projectDirectory.dir('desktop')
+    rename { 'YSMVR-Desktop.jar' }
+}
+
 processResources {
     inputs.property "mod_version", project.version
     filteringCharset "UTF-8"

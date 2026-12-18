@@ -17,7 +17,6 @@ import it.unimi.dsi.fastutil.objects.Object2ReferenceMap;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -39,6 +38,8 @@ public final class ModernVrPoseController implements IAnimationController<Animat
 
     private final Int2ReferenceMap<BoneTopLevelSnapshot> snapshotByName = new Int2ReferenceOpenHashMap<>();
     private final List<BoneTransform> transforms = new ArrayList<>(4);
+    private final List<BoneTransform> restTransforms = new ArrayList<>();
+    private volatile boolean fullBodyAnimationSuppressed;
 
     /** 快照映射对应的模型；模型重载后旧快照指向废弃的骨骼数组，必须重建。 */
     private com.elfmcys.yesstevemodel.geckolib3.geo.animated.AnimatedGeoModel snapshotsModel;
@@ -78,6 +79,10 @@ public final class ModernVrPoseController implements IAnimationController<Animat
         this.store = store;
     }
 
+    public void setFullBodyAnimationSuppressed(boolean suppressed) {
+        fullBodyAnimationSuppressed = suppressed;
+    }
+
     @Override
     public String getName() {
         return ModernYsmBridge.CONTROLLER_NAME;
@@ -92,9 +97,11 @@ public final class ModernVrPoseController implements IAnimationController<Animat
     public void init(List<BoneTopLevelSnapshot> list,
                      Object2ReferenceMap<String, List<IValue>> object2ReferenceMap) {
         snapshotByName.clear();
+        restTransforms.clear();
         for (var snapshot : list) {
             snapshotByName.put(snapshot.bone.getBoneId(), snapshot);
         }
+        prepareRestTransforms();
         sharedSnapshots = true;
         snapshotsModel = null;
     }
@@ -113,7 +120,7 @@ public final class ModernVrPoseController implements IAnimationController<Animat
             modelData.headPitch = 0.0f;
         }
         var overrides = store.overrides();
-        if (overrides.isEmpty()) {
+        if (overrides.isEmpty() && !fullBodyAnimationSuppressed) {
             return;
         }
 
@@ -122,6 +129,7 @@ public final class ModernVrPoseController implements IAnimationController<Animat
         if (model != snapshotsModel) {
             snapshotsModel = model;
             snapshotByName.clear();
+            restTransforms.clear();
             sharedSnapshots = false;
         }
         // 优先共用 processor 的快照；拿不到时才退回独立快照（旧行为）
@@ -129,6 +137,7 @@ public final class ModernVrPoseController implements IAnimationController<Animat
             var shared = processorBoneSnapshots(event);
             if (shared != null && !shared.isEmpty()) {
                 snapshotByName.clear();
+                restTransforms.clear();
                 for (var snapshot : shared) {
                     if (snapshot == null) {
                         continue;
@@ -152,6 +161,8 @@ public final class ModernVrPoseController implements IAnimationController<Animat
         if (model != null && !model.headBones().isEmpty()) {
             ysmHeadBone = model.headBones().get(model.headBones().size() - 1);
         }
+
+        prepareRestTransforms();
 
         for (var entry : overrides.entrySet()) {
             var snapshot = snapshotByName.get(entry.getKey().intValue());
@@ -219,8 +230,30 @@ public final class ModernVrPoseController implements IAnimationController<Animat
         }
     }
 
+    private void prepareRestTransforms() {
+        // Emit a rest R/P layer before explicit VR overrides. These use the processor's
+        // shared snapshots so animation scales (hidden model parts) remain untouched.
+        // Zero rotation is relative to initial rotation in BoneTopLevelSnapshot.reset().
+        if (restTransforms.isEmpty()) {
+            for (var snapshot : snapshotByName.values()) {
+                var rotation = new TransitionVector3f(0f, 0f, 0f);
+                rotation.percentCompleted = 0;
+                var position = new TransitionVector3f(0f, 0f, 0f);
+                position.percentCompleted = 0;
+                restTransforms.add(new BoneTransform(snapshot, rotation, position, null, false));
+            }
+        }
+    }
+
     @Override
     public void forEachTransform(Consumer<BoneTransformProvider> consumer) {
+        // Check the live flag here as well: YSM may reuse cached transforms without
+        // process(), and disabling full-body mode must release suppression immediately.
+        if (fullBodyAnimationSuppressed) {
+            for (var transform : restTransforms) {
+                consumer.accept(transform);
+            }
+        }
         for (var transform : transforms) {
             consumer.accept(transform);
         }
@@ -258,6 +291,7 @@ public final class ModernVrPoseController implements IAnimationController<Animat
     @Override
     public void reset() {
         transforms.clear();
+        restTransforms.clear();
     }
 
     /**

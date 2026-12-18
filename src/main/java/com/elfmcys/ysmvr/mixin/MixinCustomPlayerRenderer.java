@@ -3,6 +3,7 @@ package com.elfmcys.ysmvr.mixin;
 import com.elfmcys.ysmvr.ActiveBridge;
 import com.elfmcys.ysmvr.VrBodyConfig;
 import com.elfmcys.ysmvr.VrHeadHide;
+import com.elfmcys.ysmvr.VrBodyFrame;
 import com.elfmcys.ysmvr.VrViewConfig;
 import com.elfmcys.yesstevemodel.client.renderer.CustomPlayerRenderer;
 import com.elfmcys.yesstevemodel.client.renderer.ModelPreviewRenderer;
@@ -46,12 +47,18 @@ public abstract class MixinCustomPlayerRenderer {
     /** 模型整体旋转（单模型适配 GUI）的 push 深度。 */
     @Unique
     private static final ThreadLocal<Integer> ysmvr$modelRotDepth = ThreadLocal.withInitial(() -> 0);
+    @Unique
+    private static int ysmvr$frameDiagnosticCount;
 
     @Inject(method = "render", at = @At("HEAD"), remap = false, cancellable = true)
     private void ysmvr$applyPerPassHeadHide(Player player, float entityYaw, float partialTick,
                                             PoseStack poseStack, MultiBufferSource bufferSource,
                                             int packedLight, CallbackInfo ci) {
         if (!(player instanceof LocalPlayer local) || local != Minecraft.getInstance().player) {
+            return;
+        }
+        if (com.elfmcys.ysmvr.DetachedHands.active(local)) {
+            ci.cancel();
             return;
         }
         // v0.2.39：潜行移动时在头显内隐藏本地玩家 YSM 模型（默认开启）。
@@ -61,8 +68,10 @@ public abstract class MixinCustomPlayerRenderer {
         boolean hideFlight = (VrBodyConfig.hideModelCreativeFlying && local.isCreative()
                 && local.getAbilities().flying)
                 || (VrBodyConfig.hideModelElytraFlying && local.isFallFlying());
-        boolean fullBodyLying = VrBodyConfig.fullBodyLyingMode
-                && (local.isCrouching() || local.isSwimming() || local.isVisuallySwimming());
+        boolean guiPreview = ModelPreviewRenderer.isPreview() || ModelPreviewRenderer.isExtraPlayer();
+        boolean rigidBody = !guiPreview && VrBodyFrame.get() != null;
+        boolean fullBodyLying = rigidBody || (VrBodyConfig.fullBodyLyingMode
+                && (local.isCrouching() || local.isSwimming() || local.isVisuallySwimming()));
         if ((hideSneak || hideFlight) && !fullBodyLying
                 && !ModelPreviewRenderer.isPreview()
                 && !ModelPreviewRenderer.isExtraPlayer()
@@ -72,7 +81,8 @@ public abstract class MixinCustomPlayerRenderer {
         }
         // 抵消 Vivecraft VRPlayerRenderer 外层施加的 worldScale：玩家大小不影响 YSM 模型
         float worldScale = ysmvr$currentWorldScale();
-        if (Float.isFinite(worldScale) && Math.abs(worldScale - 1.0f) > 1.0e-3f) {
+        if (!rigidBody && Float.isFinite(worldScale) && worldScale > 0f
+                && Math.abs(worldScale - 1.0f) > 1.0e-3f) {
             poseStack.pushPose();
             poseStack.scale(1.0f / worldScale, 1.0f / worldScale, 1.0f / worldScale);
             ysmvr$worldScaleDepth.set(ysmvr$worldScaleDepth.get() + 1);
@@ -88,14 +98,14 @@ public abstract class MixinCustomPlayerRenderer {
         if (com.elfmcys.ysmvr.VrBodyConfig.cancelArmAnimation && holding) {
             bridge.zeroArmAnimation(local);
         }
-        if (com.elfmcys.ysmvr.VrBodyConfig.fullBodyLyingMode) {
+        if (VrBodyConfig.fullBodyLyingMode && VrBodyConfig.trackingMode != 5) {
             boolean lying = local.isCrouching() || local.isSwimming()
                     || local.isVisuallySwimming() || local.isFallFlying();
             if (lying) {
                 bridge.suppressAnimationsMatching(local, "sneak", "sneaking", "swim", "swimming", "crawl");
             }
         }
-        if (!com.elfmcys.ysmvr.VrBodyConfig.attackAnimationEnabled) {
+        if (!VrBodyConfig.attackAnimationEnabled && VrBodyConfig.trackingMode != 5) {
             String raw = bridge.getRawAnimationKey(local);
             String rawLower = raw == null ? "" : raw.toLowerCase(java.util.Locale.ROOT);
             boolean attacking = local.swinging || local.swingTime > 0
@@ -109,14 +119,13 @@ public abstract class MixinCustomPlayerRenderer {
             }
         }
         float[] modelRot = com.elfmcys.ysmvr.ModelProfileStore.effectiveRotation(local, bridge);
-        if (modelRot != null) {
+        if (modelRot != null && !rigidBody) {
             poseStack.pushPose();
             poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(modelRot[1]));
             poseStack.mulPose(com.mojang.math.Axis.XP.rotationDegrees(modelRot[0]));
             poseStack.mulPose(com.mojang.math.Axis.ZP.rotationDegrees(modelRot[2]));
             ysmvr$modelRotDepth.set(ysmvr$modelRotDepth.get() + 1);
         }
-        boolean guiPreview = ModelPreviewRenderer.isPreview() || ModelPreviewRenderer.isExtraPlayer();
         bridge.setBoneHidden(local, VrViewConfig.resolvedHeadBone(),
                 !guiPreview && VrHeadHide.shouldHideHeadForCurrentPass());
     }
@@ -136,6 +145,37 @@ public abstract class MixinCustomPlayerRenderer {
             poseStack.popPose();
             ysmvr$worldScaleDepth.set(depth - 1);
         }
+    }
+
+    /** YSM owns the surrounding push/pop. Replace its yaw at the actual rotation stage. */
+    @Inject(method = "setupRotations(Lnet/minecraft/world/entity/player/Player;Lcom/mojang/blaze3d/vertex/PoseStack;FFF)V",
+            at = @At("HEAD"), cancellable = true, remap = false)
+    private void ysmvr$applyRigidBody(Player player, PoseStack poseStack, float ageInTicks,
+                                    float rotationYaw, float partialTick, CallbackInfo ci) {
+        if (player != Minecraft.getInstance().player || ModelPreviewRenderer.isPreview()
+                || ModelPreviewRenderer.isExtraPlayer() || player.isPassenger()
+                || player.isSleeping() || player.isAutoSpinAttack()) return;
+        var frame = VrBodyFrame.get();
+        if (frame == null) return;
+
+        // Vivecraft scales by heightScale * worldScale / entityEyeHeightScale before YSM.
+        // Cancel the actual incoming scale, not merely worldScale. Camera rotation is preserved.
+        var incomingScale = poseStack.last().pose().getScale(new org.joml.Vector3f());
+        if (!incomingScale.isFinite() || incomingScale.x < 1e-6f
+                || incomingScale.y < 1e-6f || incomingScale.z < 1e-6f) return;
+        poseStack.scale(1f / incomingScale.x, 1f / incomingScale.y, 1f / incomingScale.z);
+        // EntityRenderDispatcher applies this before the renderer. It varies by VR eye/mirror pass.
+        var renderer = Minecraft.getInstance().getEntityRenderDispatcher().getRenderer(player);
+        var offset = renderer.getRenderOffset(player, partialTick);
+        if (VrBodyConfig.debugLog && ++ysmvr$frameDiagnosticCount % 120 == 0) {
+            com.elfmcys.ysmvr.YsmVrMod.LOGGER.info(
+                    "[ysmvr][debug] bodyFrame render incomingScale={} renderOffset={}", incomingScale, offset);
+        }
+        poseStack.translate(-offset.x, -offset.y, -offset.z);
+        var translation = frame.translation();
+        poseStack.translate(translation.x, translation.y, translation.z);
+        poseStack.mulPose(frame.rotation()); // updates normals as well as vertex positions
+        ci.cancel();
     }
 
     @Unique

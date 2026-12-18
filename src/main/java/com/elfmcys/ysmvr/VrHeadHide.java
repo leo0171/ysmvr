@@ -48,7 +48,7 @@ public final class VrHeadHide {
     }
 
     /** 当前渲染 pass 名（反射 VRRenderingAPI.getCurrentRenderPass()）；不可用返回 null。 */
-    private static String currentPassName() {
+    static String currentPassName() {
         if (broken) {
             return null;
         }

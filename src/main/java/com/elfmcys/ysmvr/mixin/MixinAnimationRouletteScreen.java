@@ -1,5 +1,7 @@
 package com.elfmcys.ysmvr.mixin;
 
+import static com.elfmcys.ysmvr.lab.Texts.tr;
+
 import com.elfmcys.ysmvr.YsmVrMainScreen;
 import com.elfmcys.yesstevemodel.client.gui.AnimationRouletteScreen;
 import net.minecraft.client.Minecraft;
@@ -19,7 +21,7 @@ public final class MixinAnimationRouletteScreen {
     private void ysmvr$addMainButton(CallbackInfo ci) {
         Screen self = (Screen) (Object) this;
         ((MixinScreenInvoker) (Object) this).ysmvr$add(
-                Button.builder(Component.literal("YSM VR 设置"), b ->
+                Button.builder(Component.literal(tr("ysmvr.main.ysm_vr_settings")), b ->
                                 Minecraft.getInstance().setScreen(new YsmVrMainScreen()))
                         .bounds(10, self.height - 28, 140, 20)
                         .build());

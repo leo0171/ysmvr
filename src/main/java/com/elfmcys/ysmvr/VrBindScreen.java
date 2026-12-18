@@ -1,5 +1,7 @@
 package com.elfmcys.ysmvr;
 
+import static com.elfmcys.ysmvr.lab.Texts.tr;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -38,16 +40,16 @@ public final class VrBindScreen extends Screen {
 
     /** 部位显示名：按常见 SlimeVR 追踪器位置命名（脚部位=小腿、膝部位=大腿、肘部位=上臂）。 */
     private static final String[][] PART_LABELS = {
-            {"头部", "HEAD"},
-            {"主手", "MAIN_HAND"},
-            {"副手", "OFF_HAND"},
-            {"腰部", "WAIST"},
-            {"右小腿", "RIGHT_FOOT"},
-            {"左小腿", "LEFT_FOOT"},
-            {"右大腿", "RIGHT_KNEE"},
-            {"左大腿", "LEFT_KNEE"},
-            {"右上臂", "RIGHT_ELBOW"},
-            {"左上臂", "LEFT_ELBOW"},
+            {"ysmvr.bind.head", "HEAD"},
+            {"ysmvr.bind.main_hand", "MAIN_HAND"},
+            {"ysmvr.bind.off_hand", "OFF_HAND"},
+            {"ysmvr.joint.waist", "WAIST"},
+            {"ysmvr.bind.r_shin", "RIGHT_FOOT"},
+            {"ysmvr.bind.l_shin", "LEFT_FOOT"},
+            {"ysmvr.bind.r_thigh", "RIGHT_KNEE"},
+            {"ysmvr.bind.l_thigh", "LEFT_KNEE"},
+            {"ysmvr.bind.r_upper_arm", "RIGHT_ELBOW"},
+            {"ysmvr.bind.l_upper_arm", "LEFT_ELBOW"},
     };
 
     private static final int LEFT_X = 8;
@@ -96,6 +98,11 @@ public final class VrBindScreen extends Screen {
     private final EditBox[] viewBoxes = new EditBox[4]; // 位置X/Y/Z（米）+ 头部骨骼名
     private Button viewToggleButton;
     private Button viewApplyButton;
+    private EyeDepthSlider eyeDepthSlider;
+    private Button standingEyeButton, headsetHandsButton;
+    private int eyeLimit;
+    private boolean handsOnly;
+    private String viewModelKey;
     private Button viewCancelButton;
 
     /** 身高/玩家大小编辑面板状态（模态）。 */
@@ -118,7 +125,7 @@ public final class VrBindScreen extends Screen {
 
     /** @param openSizeEditor 打开时直接展开"身高/玩家大小"面板（/ysmvr scale gui）。 */
     public VrBindScreen(boolean openSizeEditor) {
-        super(Component.literal("VR 绑定配置"));
+        super(Component.literal(tr("ysmvr.bind.vr_bindings")));
         this.sizeEditorOpen = openSizeEditor;
     }
 
@@ -135,7 +142,7 @@ public final class VrBindScreen extends Screen {
         clearWidgets();
         int px = (width - PANEL_W) / 2;
         int py = (height - PANEL_H) / 2;
-        String[] labels = {"位置X", "位置Y", "位置Z", "旋转X°", "旋转Y°", "旋转Z°"};
+        String[] labels = {tr("ysmvr.bind.pos_x"), tr("ysmvr.bind.pos_y"), tr("ysmvr.bind.pos_z"), tr("ysmvr.bind.rot_x"), tr("ysmvr.bind.rot_y"), tr("ysmvr.bind.rot_z")};
         for (int i = 0; i < 6; i++) {
             int col = i % 3;
             int row = i / 3;
@@ -146,12 +153,12 @@ public final class VrBindScreen extends Screen {
             box.setMaxLength(8);
             editBoxes[i] = addRenderableWidget(box);
         }
-        applyButton = Button.builder(Component.literal("应用"),
+        applyButton = Button.builder(Component.literal(tr("ysmvr.bind.apply")),
                         b -> applyEdit())
                 .bounds(px + 60, py + 104, 70, 16).build();
         applyButton.visible = false;
         addRenderableWidget(applyButton);
-        cancelButton = Button.builder(Component.literal("取消"),
+        cancelButton = Button.builder(Component.literal(tr("ysmvr.guide.cancel")),
                         b -> closeEditor())
                 .bounds(px + 200, py + 104, 70, 16).build();
         cancelButton.visible = false;
@@ -159,14 +166,14 @@ public final class VrBindScreen extends Screen {
 
         // 左列底部按钮：恢复默认绑定 / 重置模型修改 / 视角修改
         int btnY = TOP_Y + PART_LABELS.length * ROW_H + 6;
-        resetButton = Button.builder(Component.literal("恢复默认绑定"), b -> {
+        resetButton = Button.builder(Component.literal(tr("ysmvr.bind.default_bindings")), b -> {
                     VrBindings.resetDefaults();
                     VrBindings.save();
                 })
                 .bounds(LEFT_X + 4, btnY, LEFT_W - 8, 16)
                 .build();
         addRenderableWidget(resetButton);
-        clearOverridesButton = Button.builder(Component.literal("重置模型修改"), b -> {
+        clearOverridesButton = Button.builder(Component.literal(tr("ysmvr.bind.reset_model_edits")), b -> {
                     var player = Minecraft.getInstance().player;
                     var bridge = ActiveBridge.get();
                     if (player != null && bridge != null) {
@@ -184,7 +191,7 @@ public final class VrBindScreen extends Screen {
                 .build();
         addRenderableWidget(viewButton);
         refreshViewButtonLabel();
-        calibrateButton = Button.builder(Component.literal("姿势校准"), b ->
+        calibrateButton = Button.builder(Component.literal(tr("ysmvr.bind.pose_calibration")), b ->
                         Minecraft.getInstance().setScreen(new CalibrationScreen()))
                 .bounds(LEFT_X + 4, btnY + 60, LEFT_W - 8, 16)
                 .build();
@@ -215,7 +222,7 @@ public final class VrBindScreen extends Screen {
                 .bounds(vpx + 6, vpy + 16, 150, 16).build();
         viewToggleButton.visible = false;
         addRenderableWidget(viewToggleButton);
-        String[] viewLabels = {"位置X", "位置Y", "位置Z"};
+        String[] viewLabels = {tr("ysmvr.bind.pos_x"), tr("ysmvr.bind.pos_y"), tr("ysmvr.bind.pos_z")};
         for (int i = 0; i < 3; i++) {
             var box = new EditBox(font, vpx + 60 + i * 120, vpy + 56, 100, 14,
                     Component.literal(viewLabels[i]));
@@ -225,18 +232,29 @@ public final class VrBindScreen extends Screen {
             viewBoxes[i] = addRenderableWidget(box);
         }
         var boneBox = new EditBox(font, vpx + 60, vpy + 96, 240, 14,
-                Component.literal("头部骨骼"));
+                Component.literal(tr("ysmvr.bind.head_bone")));
         boneBox.setVisible(false);
         boneBox.setMaxLength(32);
         viewBoxes[3] = addRenderableWidget(boneBox);
-        viewApplyButton = Button.builder(Component.literal("应用"),
+        eyeDepthSlider = addRenderableWidget(new EyeDepthSlider(vpx + 6, vpy + 136, PANEL_W - 12));
+        eyeDepthSlider.visible = false;
+        standingEyeButton = addRenderableWidget(Button.builder(Component.empty(), b -> {
+            eyeLimit = switch (eyeLimit) { case -1 -> 0; case 0 -> 2; case 2 -> 4; case 4 -> 6; default -> -1; };
+            refreshStandingLabels();
+        }).bounds(vpx + 6, vpy + 156, PANEL_W / 2 - 8, 16).build());
+        headsetHandsButton = addRenderableWidget(Button.builder(Component.empty(), b -> {
+            handsOnly = !handsOnly;
+            refreshStandingLabels();
+        }).bounds(vpx + PANEL_W / 2 + 2, vpy + 156, PANEL_W / 2 - 8, 16).build());
+        standingEyeButton.visible = headsetHandsButton.visible = false;
+        viewApplyButton = Button.builder(Component.literal(tr("ysmvr.bind.apply")),
                         b -> applyViewEdit())
-                .bounds(vpx + 60, vpy + 136, 70, 16).build();
+                .bounds(vpx + 60, vpy + 182, 70, 16).build();
         viewApplyButton.visible = false;
         addRenderableWidget(viewApplyButton);
-        viewCancelButton = Button.builder(Component.literal("取消"),
+        viewCancelButton = Button.builder(Component.literal(tr("ysmvr.guide.cancel")),
                         b -> closeViewEditor())
-                .bounds(vpx + 200, vpy + 136, 70, 16).build();
+                .bounds(vpx + 200, vpy + 182, 70, 16).build();
         viewCancelButton.visible = false;
         addRenderableWidget(viewCancelButton);
         refreshViewToggleLabel();
@@ -260,7 +278,7 @@ public final class VrBindScreen extends Screen {
                 VrBodyConfig.playerSize);
         sizeSlider.visible = false;
         addRenderableWidget(sizeSlider);
-        modelSizeResetButton = Button.builder(Component.literal("模型重置"), b -> {
+        modelSizeResetButton = Button.builder(Component.literal(tr("ysmvr.bind.reset_model")), b -> {
                     VrBodyConfig.setModelScale(1.0f);
                     VrBodyConfig.save();
                     var local = Minecraft.getInstance().player;
@@ -273,7 +291,7 @@ public final class VrBindScreen extends Screen {
                 .bounds(spx + 6, spy + 116, 96, 16).build();
         modelSizeResetButton.visible = false;
         addRenderableWidget(modelSizeResetButton);
-        sizeResetButton = Button.builder(Component.literal("玩家重置"), b -> {
+        sizeResetButton = Button.builder(Component.literal(tr("ysmvr.bind.reset_player")), b -> {
                     VrBodyConfig.setPlayerSize(1.0f);
                     VrBodyConfig.save();
                     var local = Minecraft.getInstance().player;
@@ -287,7 +305,7 @@ public final class VrBindScreen extends Screen {
                 .bounds(spx + 108, spy + 116, 96, 16).build();
         sizeResetButton.visible = false;
         addRenderableWidget(sizeResetButton);
-        sizeCloseButton = Button.builder(Component.literal("返回"), b -> {
+        sizeCloseButton = Button.builder(Component.literal(tr("ysmvr.lab.back")), b -> {
                     if (returnScreen != null) {
                         Minecraft.getInstance().setScreen(returnScreen);
                     } else {
@@ -297,12 +315,11 @@ public final class VrBindScreen extends Screen {
                 .bounds(spx + 312, spy + 116, 96, 16).build();
         sizeCloseButton.visible = false;
         addRenderableWidget(sizeCloseButton);
-        sizeSaveModelButton = Button.builder(Component.literal("保存模型配置"), b -> {
+        sizeSaveModelButton = Button.builder(Component.literal(tr("ysmvr.bind.save_model_profile")), b -> {
                     var player = Minecraft.getInstance().player;
                     var bridge = ActiveBridge.get();
-                    ModelProfileStore.setModelScaleOverride(player, bridge, VrBodyConfig.modelScale);
-                    ModelProfileStore.setPlayerSizeOverride(player, bridge, VrBodyConfig.playerSize);
-                    b.setMessage(Component.literal("已保存当前模型配置"));
+                    ModelProfileStore.saveEffectiveSizes(player, bridge);
+                    b.setMessage(Component.literal(tr("ysmvr.bind.profile_saved")));
                 })
                 .bounds(spx + 210, spy + 116, 96, 16).build();
         sizeSaveModelButton.visible = false;
@@ -346,11 +363,11 @@ public final class VrBindScreen extends Screen {
             return;
         }
 
-        graphics.drawCenteredString(font, "VR 绑定配置：先选左侧 VR 部位，再点右侧骨骼勾选（可多选）",
+        UiText.center(graphics, font, tr("ysmvr.bind.select_a_vr_part_on_the_left"),
                 width / 2, 8, COLOR_TITLE);
 
         if (bridge == null || player == null) {
-            graphics.drawCenteredString(font, "YSM 不可用", width / 2, height / 2 - 10, 0xFFFF5555);
+            UiText.center(graphics, font, tr("ysmvr.bind.ysm_unavailable"), width / 2, height / 2 - 10, 0xFFFF5555);
             super.render(graphics, mouseX, mouseY, partialTick);
             return;
         }
@@ -387,7 +404,7 @@ public final class VrBindScreen extends Screen {
                 graphics.fill(LEFT_X, y - 1, LEFT_X + 3, y + ROW_H, COLOR_SEL);
             }
             // 无数据部位变暗：该部位 Vivecraft 没有追踪数据（常见于 FBT 未扩展校准）
-            String text = truncate(label[0] + " " + label[1] + boundText(VrBindings.get(part)),
+            String text = truncate(tr(label[0]) + " " + label[1] + boundText(VrBindings.get(part)),
                     LEFT_W - 12);
             int color = selected ? COLOR_SEL
                     : (hover ? COLOR_ROW_HOVER : (hasData ? COLOR_BOUND : COLOR_DIM));
@@ -409,10 +426,10 @@ public final class VrBindScreen extends Screen {
         // ── 底部提示 ──
         graphics.fill(0, height - FOOTER_H, width, height, COLOR_BG);
         graphics.drawString(font,
-                "点击骨骼勾选/取消（可多选）| ⚙ 偏移设置 | 滚轮滚动 | Esc 关闭",
+                tr("ysmvr.bind.click_bones_to_toggle_offsets_wheel_scrolls"),
                 8, height - FOOTER_H + 3, 0xFFEEEEEE);
-        String fbtText = "FBT: " + (pose == null ? "无VR数据"
-                : String.valueOf(pose.getFBTMode())) + "｜绿=有追踪数据";
+        String fbtText = "FBT: " + (pose == null ? tr("ysmvr.bind.no_vr_data")
+                : String.valueOf(pose.getFBTMode())) + tr("ysmvr.bind.green_tracked");
         graphics.drawString(font, fbtText, width - font.width(fbtText) - 8,
                 height - FOOTER_H + 3, 0xFFEEEEEE);
 
@@ -426,11 +443,11 @@ public final class VrBindScreen extends Screen {
         int py = (height - PANEL_H) / 2;
         graphics.fill(px, py, px + PANEL_W, py + PANEL_H, 0xF5202020);
         graphics.fill(px, py, px + PANEL_W, py + 14, 0xCC303030);
-        graphics.drawString(font, "偏移设置：" + partLabel(editingPart) + " → " + editingBone,
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.offsets") + partLabel(editingPart) + " → " + editingBone,
                 px + 6, py + 3, COLOR_TITLE);
-        graphics.drawString(font, "位置（模型单位，1 格=16）", px + 6, py + 16, COLOR_DIM);
-        graphics.drawString(font, "旋转（度）", px + 6, py + 50, COLOR_DIM);
-        graphics.drawString(font, "（偏移对追踪数据生效，可与 /ysmvr bone 手动覆盖叠加）",
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.position_16_units_per_block"), px + 6, py + 16, COLOR_DIM);
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.rotation_degrees"), px + 6, py + 50, COLOR_DIM);
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.offsets_stack_with_ysmvr_bone_overrides"),
                 px + 6, py + 82, COLOR_DIM);
         super.render(graphics, mouseX, mouseY, partialTick);
     }
@@ -442,13 +459,13 @@ public final class VrBindScreen extends Screen {
         int py = (height - VIEW_PANEL_H) / 2;
         graphics.fill(px, py, px + PANEL_W, py + VIEW_PANEL_H, 0xF5202020);
         graphics.fill(px, py, px + PANEL_W, py + 14, 0xCC303030);
-        graphics.drawString(font, "视角修改：VR 第一人称视角绑定到模型头部",
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.bind_first_person_vr_view_to_model"),
                 px + 6, py + 3, COLOR_TITLE);
-        graphics.drawString(font, "位置偏移（米，模型坐标系，随身体朝向旋转）",
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.offset_m_rotates_with_body"),
                 px + 6, py + 40, COLOR_DIM);
-        graphics.drawString(font, "头部骨骼（留空 = 自动：HEAD 部位绑定的第一根骨骼）",
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.head_bone_blank_first_head_binding"),
                 px + 6, py + 80, COLOR_DIM);
-        graphics.drawString(font, "自动解析: " + VrViewConfig.resolvedHeadBone(),
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.detected") + VrViewConfig.resolvedHeadBone(),
                 px + 6, py + 118, COLOR_DIM);
         super.render(graphics, mouseX, mouseY, partialTick);
     }
@@ -489,7 +506,7 @@ public final class VrBindScreen extends Screen {
     private static String partLabel(VRBodyPart part) {
         for (var label : PART_LABELS) {
             if (label[1].equals(part.name())) {
-                return label[0];
+                return tr(label[0]);
             }
         }
         return part.name();
@@ -511,7 +528,7 @@ public final class VrBindScreen extends Screen {
     /** 部位绑定骨骼的显示后缀："(未绑定)" / "→ Head" / "→ ×3 Head、AllHead、..."。 */
     private static String boundText(List<VrBindings.Binding> list) {
         if (list == null || list.isEmpty()) {
-            return "  (未绑定)";
+            return tr("ysmvr.bind.unbound");
         }
         if (list.size() == 1) {
             return "  → " + list.get(0).boneName;
@@ -587,7 +604,7 @@ public final class VrBindScreen extends Screen {
     private void refreshSizeToggleLabel() {
         if (sizeToggleButton != null) {
             sizeToggleButton.setMessage(Component.literal(
-                    "跟随 YSM 模型高度: " + (VrBodyConfig.scaleEnabled ? "开（点击关闭）" : "关（点击开启）")));
+                    tr("ysmvr.bind.match_ysm_height") + (VrBodyConfig.scaleEnabled ? tr("ysmvr.bind.on_click_to_disable") : tr("ysmvr.bind.off_click_to_enable"))));
         }
     }
 
@@ -599,7 +616,7 @@ public final class VrBindScreen extends Screen {
         int py = (height - SIZE_PANEL_H) / 2;
         graphics.fill(px, py, px + PANEL_W, py + SIZE_PANEL_H, 0xF5202020);
         graphics.fill(px, py, px + PANEL_W, py + 14, 0xCC303030);
-        graphics.drawString(font, "模型大小 / 玩家大小设置", px + 6, py + 3, COLOR_TITLE);
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.model_and_player_size"), px + 6, py + 3, COLOR_TITLE);
 
         // 每帧刷新强制缩放可用性（模型未加载/切模型时可能变化）
         var bridge = ActiveBridge.get();
@@ -608,41 +625,41 @@ public final class VrBindScreen extends Screen {
         modelSizeSlider.active = modelScaleSupported;
         modelSizeResetButton.active = true;
 
-        graphics.drawString(font, "模型大小：强制给模型主根骨骼写缩放（所有模型可用，含小酒狐）",
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.model_size_scales_the_root_bone_on"),
                 px + 8, py + 40, COLOR_TITLE);
-        graphics.drawString(font, "玩家大小：只改玩家世界身高（不影响 YSM 模型；跟随开启时自动贴合模型）",
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.player_size_changes_your_height_match_fits"),
                 px + 8, py + 76, COLOR_TITLE);
 
         int y = py + 138;
-        graphics.drawString(font, "模式: " + (VrBodyConfig.scaleEnabled ? "跟随 YSM 模型高度" : "手动/默认")
-                        + "    模型大小: " + String.format("%.2fx", VrBodyConfig.modelScale)
-                        + (modelScaleSupported ? "" : "（不可用）")
-                        + "    玩家大小: " + String.format("%.2fx", VrBodyConfig.playerSize)
-                        + "（只改玩家）",
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.mode") + (VrBodyConfig.scaleEnabled ? tr("ysmvr.bind.match_ysm") : tr("ysmvr.bind.manual_default"))
+                        + tr("ysmvr.bind.model") + String.format("%.2fx", VrBodyConfig.modelScale)
+                        + (modelScaleSupported ? "" : tr("ysmvr.bind.n_a"))
+                        + tr("ysmvr.bind.player") + String.format("%.3fx", ModelProfileStore.effectivePlayerSize(player, bridge))
+                        + tr("ysmvr.bind.player_only"),
                 px + 8, y, 0xFFEEEEEE);
         y += 13;
-        graphics.drawString(font, "真实眼高: " + metric(VivecraftPoseTracker.latestEyeHeight)
-                        + "    模型头部高度: " + metric(VivecraftPoseTracker.latestModelHeadY)
-                        + "    手柄比例: " + number(VivecraftPoseTracker.latestHandScaleRatio),
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.eye_height") + metric(VivecraftPoseTracker.latestEyeHeight)
+                        + tr("ysmvr.bind.head_522") + metric(VivecraftPoseTracker.latestModelHeadY)
+                        + tr("ysmvr.bind.grip") + number(VivecraftPoseTracker.latestHandScaleRatio),
                 px + 8, y, COLOR_ROW);
         y += 13;
-        graphics.drawString(font, "目标 worldScale: " + number(VivecraftPoseTracker.latestTargetWorldScale)
-                        + "    当前: " + number(VrWorldScale.get())
-                        + "    原值: " + number(VivecraftPoseTracker.latestSavedUserWorldScale),
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.target_scale") + number(VivecraftPoseTracker.latestTargetWorldScale)
+                        + tr("ysmvr.bind.now") + number(VrWorldScale.get())
+                        + tr("ysmvr.bind.base") + number(VivecraftPoseTracker.latestSavedUserWorldScale),
                 px + 8, y, COLOR_ROW);
         y += 14;
-        graphics.drawString(font, "强制缩放骨骼: " + (VivecraftPoseTracker.latestModelScaleBone == null
-                        ? "未启用" : VivecraftPoseTracker.latestModelScaleBone)
-                        + "；改玩家/模型大小都会立即生效，跟随开启时玩家自动贴合模型。",
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.scaled_bone") + (VivecraftPoseTracker.latestModelScaleBone == null
+                        ? tr("ysmvr.bind.disabled") : VivecraftPoseTracker.latestModelScaleBone)
+                        + tr("ysmvr.bind.applies_now_match_follows_ysm"),
                 px + 8, y, COLOR_DIM);
         y += 12;
-        graphics.drawString(font, "跟随开启：玩家世界身高 ≈ 模型头部高度（含模型大小 × 玩家大小）；",
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.match_on_player_height_follows_scaled_model"),
                 px + 8, y, COLOR_DIM);
         y += 12;
-        graphics.drawString(font, "跟随关闭且倍率=1：恢复 Vivecraft 原世界缩放；倍率≠1：只有玩家身高 ≈ 原身高 × 倍率，模型大小不变。",
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.match_off_1_restores_vivecraft_scale_other"),
                 px + 8, y, COLOR_DIM);
         y += 12;
-        graphics.drawString(font, "修改立即生效；Esc 或点击面板外关闭。",
+        UiText.fit(graphics, PANEL_W-16, font, tr("ysmvr.bind.applies_now_esc_or_click_outside_to"),
                 px + 8, y, COLOR_DIM);
         super.render(graphics, mouseX, mouseY, partialTick);
     }
@@ -688,12 +705,14 @@ public final class VrBindScreen extends Screen {
 
         @Override
         protected void updateMessage() {
-            setMessage(Component.literal(String.format("玩家大小（只改玩家、不影响模型）: %.2fx", sizeOf(this.value))));
+            setMessage(Component.literal(String.format(tr("ysmvr.bind.player_size_3fx"), VrBodyConfig.PLAYER_SIZE_MIN + this.value
+                    * (VrBodyConfig.PLAYER_SIZE_MAX - VrBodyConfig.PLAYER_SIZE_MIN))));
         }
 
         @Override
         protected void applyValue() {
             float snapped = sizeOf(this.value);
+            this.value = normalize(snapped);
             if (Math.abs(snapped - VrBodyConfig.playerSize) > 1.0e-4f) {
                 VrBodyConfig.setPlayerSize(snapped);
                 VrBodyConfig.save();
@@ -738,7 +757,7 @@ public final class VrBindScreen extends Screen {
 
         @Override
         protected void updateMessage() {
-            setMessage(Component.literal(String.format("模型大小（强制）: %.2fx", sizeOf(this.value))));
+            setMessage(Component.literal(String.format(tr("ysmvr.bind.model_override_2fx"), sizeOf(this.value))));
         }
 
         @Override
@@ -790,6 +809,26 @@ public final class VrBindScreen extends Screen {
 
     // ── 视角编辑面板 ──
 
+    private static final class EyeDepthSlider extends AbstractSliderButton {
+        EyeDepthSlider(int x, int y, int width) {
+            super(x, y, width, 18, Component.empty(), 1.0 / 3.0);
+            updateMessage();
+        }
+
+        void setDepth(float depth) {
+            value = depth;
+            updateMessage();
+        }
+
+        float depth() { return (float) value; }
+
+        @Override protected void updateMessage() {
+            setMessage(Component.literal(tr("ysmvr.bind.lying_eye_depth") + Math.round(value * 100) + tr("ysmvr.bind.toward_head_pivot")));
+        }
+
+        @Override protected void applyValue() { /* Saved with the other view edits on Apply. */ }
+    }
+
     private void openViewEditor() {
         viewEditorOpen = true;
         hideMainButtons();
@@ -799,6 +838,16 @@ public final class VrBindScreen extends Screen {
     /** 显示视角面板控件并填充当前配置。 */
     private void showViewEditor() {
         hideMainButtons();
+        var local = Minecraft.getInstance().player;
+        var bridge = ActiveBridge.get();
+        viewModelKey = ModelProfileStore.currentKey(local, bridge);
+        var profile = ModelProfileStore.getByKey(viewModelKey);
+        eyeLimit = profile.standingEyeLimitCm;
+        handsOnly = profile.headsetHandsOnly;
+        standingEyeButton.visible = headsetHandsButton.visible = true;
+        refreshStandingLabels();
+        eyeDepthSlider.setDepth(ModelProfileStore.eyeDepth(local, bridge));
+        eyeDepthSlider.visible = true;
         viewToggleButton.visible = true;
         refreshViewToggleLabel();
         viewBoxes[0].setValue(trimFloat(VrViewConfig.offsetX));
@@ -813,7 +862,9 @@ public final class VrBindScreen extends Screen {
     }
 
     private void closeViewEditor() {
+        standingEyeButton.visible = headsetHandsButton.visible = false;
         viewEditorOpen = false;
+        eyeDepthSlider.visible = false;
         viewToggleButton.visible = false;
         for (var box : viewBoxes) {
             box.setVisible(false);
@@ -827,39 +878,54 @@ public final class VrBindScreen extends Screen {
         VrViewConfig.setOffset(parseFloat(viewBoxes[0]), parseFloat(viewBoxes[1]),
                 parseFloat(viewBoxes[2]));
         VrViewConfig.setHeadBone(viewBoxes[3].getValue().trim());
+        var profile = ModelProfileStore.getByKey(viewModelKey);
+        profile.eyeDepth = eyeDepthSlider.depth();
+        profile.standingEyeLimitCm = eyeLimit;
+        profile.headsetHandsOnly = handsOnly;
+        if (handsOnly && !DetachedHands.supported(Minecraft.getInstance().player) && Minecraft.getInstance().player != null) {
+            Minecraft.getInstance().player.displayClientMessage(Component.literal(tr("ysmvr.bind.hands_not_found_full_body_stays_visible")), false);
+        }
+        ModelProfileStore.save();
         VrViewConfig.save();
         closeViewEditor();
+    }
+
+    private void refreshStandingLabels() {
+        standingEyeButton.setMessage(Component.literal(tr("ysmvr.bind.standing_eye_correction") +
+                (eyeLimit < 0 ? tr("ysmvr.profile.auto") : eyeLimit == 0 ? tr("ysmvr.main.off") : tr("ysmvr.bind.up_to") + eyeLimit + tr("ysmvr.bind.cm"))));
+        headsetHandsButton.setMessage(Component.literal(tr("ysmvr.bind.hmd_view") + (handsOnly ? tr("ysmvr.quick.free_forearms") : tr("ysmvr.bind.full_body"))));
     }
 
     private void refreshViewToggleLabel() {
         if (viewToggleButton != null) {
             viewToggleButton.setMessage(Component.literal(
-                    VrViewConfig.enabled ? "视角绑定: 开（点击关闭）" : "视角绑定: 关（点击开启）"));
+                    VrViewConfig.enabled ? tr("ysmvr.bind.bind_view_on_disable") : tr("ysmvr.bind.bind_view_off_enable")));
         }
     }
 
     private void refreshViewButtonLabel() {
         if (viewButton != null) {
             viewButton.setMessage(Component.literal(
-                    "视角修改" + (VrViewConfig.enabled ? "（开）" : "（关）")));
+                    tr("ysmvr.bind.view") + (VrViewConfig.enabled ? tr("ysmvr.bind.on") : tr("ysmvr.bind.off"))));
         }
     }
 
     private void refreshScaleButtonLabel() {
         if (scaleButton != null) {
+            float size = ModelProfileStore.effectivePlayerSize(Minecraft.getInstance().player, ActiveBridge.get());
             String mode = VrBodyConfig.scaleEnabled
-                    ? "（跟随模型）"
-                    : (Math.abs(VrBodyConfig.playerSize - 1.0f) > 1.0e-3f
-                            ? String.format("（%.2fx）", VrBodyConfig.playerSize)
-                            : "（默认）");
-            scaleButton.setMessage(Component.literal("身高/玩家大小" + mode));
+                    ? tr("ysmvr.bind.match")
+                    : (Math.abs(size - 1.0f) > 1.0e-3f
+                            ? String.format("（%.3fx）", size)
+                            : tr("ysmvr.bind.default"));
+            scaleButton.setMessage(Component.literal(tr("ysmvr.bind.player_height") + mode));
         }
     }
 
     private void refreshHideHeadButtonLabel() {
         if (hideHeadButton != null) {
             hideHeadButton.setMessage(Component.literal(
-                    "隐藏头部" + (VrBodyConfig.hideHeadEnabled ? "（开）" : "（关）")));
+                    tr("ysmvr.main.hide_head") + (VrBodyConfig.hideHeadEnabled ? tr("ysmvr.bind.on") : tr("ysmvr.bind.off"))));
         }
     }
 

@@ -1,5 +1,7 @@
 package com.elfmcys.ysmvr;
 
+import static com.elfmcys.ysmvr.lab.Texts.tr;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -138,7 +140,7 @@ public final class ModelSelectionScreen extends Screen {
             }
             String label = items.get(index);
             if (label == null || label.isEmpty()) {
-                label = "（自动）";
+                label = tr("ysmvr.fit.auto");
             }
             graphics.drawString(font, label, x + 8, rowY + 3,
                     sel ? 0xFFFFFFFF : 0xFF9AA4B2, false);

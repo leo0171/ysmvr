@@ -1,5 +1,7 @@
 package com.elfmcys.ysmvr;
 
+import static com.elfmcys.ysmvr.lab.Texts.tr;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -33,8 +35,8 @@ public final class YsmVrMainScreen extends Screen {
     private static final int TEXT_DIM = 0xFF9AA4B2;
     private static final int OFF = 0xFF3A3F4B;
 
-    private static final String[] CATEGORIES = {"基础", "暂停", "手臂", "界面", "调试"};
-    private static final String[] TRACK_MODES = {"简单（无全身）", "入门（腰追+脚追）", "腿部全追（无手追）", "Vivecraft全追", "全身触手（彩蛋）", "全身（T字校准实验）"};
+    private final String[] CATEGORIES = {tr("ysmvr.main.general"), tr("ysmvr.main.pause"), tr("ysmvr.main.arms"), tr("ysmvr.main.menus"), tr("ysmvr.main.debug")};
+    private final String[] TRACK_MODES = {tr("ysmvr.main.simple_no_fbt"), tr("ysmvr.main.basic_waist_feet"), tr("ysmvr.main.legs_only_no_hands"), tr("ysmvr.main.vivecraft_fbt"), tr("ysmvr.main.tentacles_secret"), tr("ysmvr.main.full_body_t_pose_test")};
 
     private int category;
 
@@ -44,66 +46,72 @@ public final class YsmVrMainScreen extends Screen {
     private record ScreenDef(String label, Supplier<Screen> screen) {
     }
 
-    private static final List<ToggleDef> BASE_TOGGLES = List.of(
-            new ToggleDef("隐藏头部", () -> VrBodyConfig.hideHeadEnabled, VrBodyConfig::setHideHeadEnabled),
-            new ToggleDef("手臂超长延伸", () -> VrBodyConfig.armReachExtension, VrBodyConfig::setArmReachExtension),
-            new ToggleDef("潜行移动隐藏模型", () -> VrBodyConfig.hideModelSneakMoving, VrBodyConfig::setHideModelSneakMoving),
-            new ToggleDef("潜行时隐藏模型", () -> VrBodyConfig.hideModelWhenSneaking, VrBodyConfig::setHideModelWhenSneaking),
-            new ToggleDef("创造飞行隐藏模型", () -> VrBodyConfig.hideModelCreativeFlying, VrBodyConfig::setHideModelCreativeFlying),
-            new ToggleDef("鞘翅飞行隐藏模型", () -> VrBodyConfig.hideModelElytraFlying, VrBodyConfig::setHideModelElytraFlying),
-            new ToggleDef("全身躺下适配", () -> VrBodyConfig.fullBodyLyingMode, VrBodyConfig::setFullBodyLyingMode),
-            new ToggleDef("快捷栏覆盖模型", () -> VrBodyConfig.hotbarOverModel, VrBodyConfig::setHotbarOverModel),
-            new ToggleDef("原版姿态复制", () -> VrBodyConfig.vanillaCopyEnabled, VrBodyConfig::setVanillaCopyEnabled),
-            new ToggleDef("动画冻结", () -> VrBodyConfig.freezeModelAnimations, VrBodyConfig::setFreezeModelAnimations),
-            new ToggleDef("移动动画", () -> VrBodyConfig.moveAnimationEnabled, VrBodyConfig::setMoveAnimationEnabled),
-            new ToggleDef("攻击动画", () -> VrBodyConfig.attackAnimationEnabled, VrBodyConfig::setAttackAnimationEnabled),
-            new ToggleDef("隐藏VR手持物品", () -> VrBodyConfig.hideVrHeldItem, VrBodyConfig::setHideVrHeldItem),
-            new ToggleDef("隐藏YSM手持物品", () -> VrBodyConfig.hideYsmHeldItem, VrBodyConfig::setHideYsmHeldItem)
+    private final List<ToggleDef> BASE_TOGGLES = List.of(
+            new ToggleDef(tr("ysmvr.main.hide_head"), () -> VrBodyConfig.hideHeadEnabled, VrBodyConfig::setHideHeadEnabled),
+            new ToggleDef(tr("ysmvr.main.extend_reach"), () -> VrBodyConfig.armReachExtension, VrBodyConfig::setArmReachExtension),
+            new ToggleDef(tr("ysmvr.main.hide_on_sneak_move"), () -> VrBodyConfig.hideModelSneakMoving, VrBodyConfig::setHideModelSneakMoving),
+            new ToggleDef(tr("ysmvr.main.hide_on_sneak"), () -> VrBodyConfig.hideModelWhenSneaking, VrBodyConfig::setHideModelWhenSneaking),
+            new ToggleDef(tr("ysmvr.main.hide_in_creative_flight"), () -> VrBodyConfig.hideModelCreativeFlying, VrBodyConfig::setHideModelCreativeFlying),
+            new ToggleDef(tr("ysmvr.main.hide_on_glide"), () -> VrBodyConfig.hideModelElytraFlying, VrBodyConfig::setHideModelElytraFlying),
+            new ToggleDef(tr("ysmvr.main.lying_poses"), () -> VrBodyConfig.fullBodyLyingMode, VrBodyConfig::setFullBodyLyingMode),
+            new ToggleDef(tr("ysmvr.main.hotbar_on_top"), () -> VrBodyConfig.hotbarOverModel, VrBodyConfig::setHotbarOverModel),
+            new ToggleDef(tr("ysmvr.main.copy_vanilla_pose"), () -> VrBodyConfig.vanillaCopyEnabled, VrBodyConfig::setVanillaCopyEnabled),
+            new ToggleDef(tr("ysmvr.main.freeze_animations"), () -> VrBodyConfig.freezeModelAnimations, VrBodyConfig::setFreezeModelAnimations),
+            new ToggleDef(tr("ysmvr.main.stop_body_animation"), () -> VrBodyConfig.fullBodyStopAnimations, VrBodyConfig::setFullBodyStopAnimations),
+            new ToggleDef(tr("ysmvr.main.move_animation"), () -> VrBodyConfig.moveAnimationEnabled, VrBodyConfig::setMoveAnimationEnabled),
+            new ToggleDef(tr("ysmvr.main.attack_animation"), () -> VrBodyConfig.attackAnimationEnabled, VrBodyConfig::setAttackAnimationEnabled),
+            new ToggleDef(tr("ysmvr.main.hide_held_vr_item"), () -> VrBodyConfig.hideVrHeldItem, VrBodyConfig::setHideVrHeldItem),
+            new ToggleDef(tr("ysmvr.main.hide_held_ysm_item"), () -> VrBodyConfig.hideYsmHeldItem, VrBodyConfig::setHideYsmHeldItem)
     );
 
-    private static final List<ToggleDef> PAUSE_TOGGLES = List.of(
-            new ToggleDef("移动暂停上半身", () -> VrBodyConfig.pauseUpperBodyOnMove, VrBodyConfig::setPauseUpperBodyOnMove),
-            new ToggleDef("持械暂停上半身", () -> VrBodyConfig.pauseUpperBodyOnHold, VrBodyConfig::setPauseUpperBodyOnHold),
-            new ToggleDef("持械暂停下半身Y", () -> VrBodyConfig.pauseLowerBodyOnHold, VrBodyConfig::setPauseLowerBodyOnHold),
-            new ToggleDef("TACZ手部动画暂停", () -> VrBodyConfig.pauseTaczHandAnimations, VrBodyConfig::setPauseTaczHandAnimations),
-            new ToggleDef("TACZ装弹暂停", () -> VrBodyConfig.pauseTaczReload, VrBodyConfig::setPauseTaczReload),
-            new ToggleDef("TACZ观察暂停", () -> VrBodyConfig.pauseTaczInspect, VrBodyConfig::setPauseTaczInspect),
-            new ToggleDef("TACZ瞄准暂停", () -> VrBodyConfig.pauseTaczAim, VrBodyConfig::setPauseTaczAim),
-            new ToggleDef("隐藏YSM第一人称手", () -> VrBodyConfig.hideYsmFirstPersonArms, VrBodyConfig::setHideYsmFirstPersonArms),
-            new ToggleDef("持械取消手臂动画", () -> VrBodyConfig.cancelArmAnimation, VrBodyConfig::setCancelArmAnimation)
+    private final List<ToggleDef> PAUSE_TOGGLES = List.of(
+            new ToggleDef(tr("ysmvr.main.torso_on_move"), () -> VrBodyConfig.pauseUpperBodyOnMove, VrBodyConfig::setPauseUpperBodyOnMove),
+            new ToggleDef(tr("ysmvr.main.torso_with_item"), () -> VrBodyConfig.pauseUpperBodyOnHold, VrBodyConfig::setPauseUpperBodyOnHold),
+            new ToggleDef(tr("ysmvr.main.lower_y_with_item"), () -> VrBodyConfig.pauseLowerBodyOnHold, VrBodyConfig::setPauseLowerBodyOnHold),
+            new ToggleDef(tr("ysmvr.main.pause_tacz_hands"), () -> VrBodyConfig.pauseTaczHandAnimations, VrBodyConfig::setPauseTaczHandAnimations),
+            new ToggleDef(tr("ysmvr.main.pause_tacz_reload"), () -> VrBodyConfig.pauseTaczReload, VrBodyConfig::setPauseTaczReload),
+            new ToggleDef(tr("ysmvr.main.pause_tacz_inspect"), () -> VrBodyConfig.pauseTaczInspect, VrBodyConfig::setPauseTaczInspect),
+            new ToggleDef(tr("ysmvr.main.pause_tacz_aim"), () -> VrBodyConfig.pauseTaczAim, VrBodyConfig::setPauseTaczAim),
+            new ToggleDef(tr("ysmvr.main.hide_ysm_hands_in_vr"), () -> VrBodyConfig.hideYsmFirstPersonArms, VrBodyConfig::setHideYsmFirstPersonArms),
+            new ToggleDef(tr("ysmvr.main.stop_arms_with_item"), () -> VrBodyConfig.cancelArmAnimation, VrBodyConfig::setCancelArmAnimation)
     );
 
-    private static final List<ToggleDef> ARM_TOGGLES = List.of(
-            new ToggleDef("手部位置追踪", () -> VrBodyConfig.handPositionTracking, VrBodyConfig::setHandPositionTracking),
-            new ToggleDef("手持物品自动对齐", () -> VrBodyConfig.handItemAlign, VrBodyConfig::setHandItemAlign),
-            new ToggleDef("校准目标=自然站立", () -> VrBodyConfig.calibrationStandingPose, VrBodyConfig::setCalibrationStandingPose),
-            new ToggleDef("手臂直接旋转（T字校准后）", () -> VrBodyConfig.armDirectRotation, VrBodyConfig::setArmDirectRotation),
-            new ToggleDef("直接旋转反转肘方向", () -> VrBodyConfig.armDirectPoleFlip, VrBodyConfig::setArmDirectPoleFlip)
+    private final List<ToggleDef> ARM_TOGGLES = List.of(
+            new ToggleDef(tr("ysmvr.main.track_hands"), () -> VrBodyConfig.handPositionTracking, VrBodyConfig::setHandPositionTracking),
+            new ToggleDef(tr("ysmvr.main.align_held_items"), () -> VrBodyConfig.handItemAlign, VrBodyConfig::setHandItemAlign),
+            new ToggleDef(tr("ysmvr.main.standing_target"), () -> VrBodyConfig.calibrationStandingPose, VrBodyConfig::setCalibrationStandingPose),
+            new ToggleDef(tr("ysmvr.main.direct_arms_after_t"), () -> VrBodyConfig.armDirectRotation, VrBodyConfig::setArmDirectRotation),
+            new ToggleDef(tr("ysmvr.main.flip_direct_elbows"), () -> VrBodyConfig.armDirectPoleFlip, VrBodyConfig::setArmDirectPoleFlip),
+            new ToggleDef(tr("ysmvr.main.fbt_root_position"), () -> VrBodyConfig.fullBodyRootPosition, VrBodyConfig::setFullBodyRootPosition),
+            new ToggleDef(tr("ysmvr.main.fbt_root_rotation"), () -> VrBodyConfig.fullBodyRootRotation, VrBodyConfig::setFullBodyRootRotation)
     );
 
-    private static final List<ToggleDef> DEBUG_TOGGLES = List.of(
-            new ToggleDef("身高跟随", () -> VrBodyConfig.scaleEnabled, VrBodyConfig::setScaleEnabled),
-            new ToggleDef("面部追踪", () -> VrBodyConfig.faceTrackingEnabled, VrBodyConfig::setFaceTrackingEnabled),
-            new ToggleDef("调试日志", () -> VrBodyConfig.debugLog, VrBodyConfig::setDebugLog),
-            new ToggleDef("手部位置追踪", () -> VrBodyConfig.handPositionTracking, VrBodyConfig::setHandPositionTracking)
+    private final List<ToggleDef> DEBUG_TOGGLES = List.of(
+            new ToggleDef(tr("ysmvr.main.match_height"), () -> VrBodyConfig.scaleEnabled, VrBodyConfig::setScaleEnabled),
+            new ToggleDef(tr("ysmvr.main.head_follows_hmd"), () -> VrBodyConfig.faceTrackingEnabled, VrBodyConfig::setFaceTrackingEnabled),
+            new ToggleDef(tr("ysmvr.main.debug_log"), () -> VrBodyConfig.debugLog, VrBodyConfig::setDebugLog),
+            new ToggleDef(tr("ysmvr.main.track_hands"), () -> VrBodyConfig.handPositionTracking, VrBodyConfig::setHandPositionTracking)
     );
 
-    private static final List<ScreenDef> SCREEN_BUTTONS = List.of(
-            new ScreenDef("打开骨骼绑定", () -> new VrBindScreen(false)),
-            new ScreenDef("打开大小设置", () -> new VrBindScreen(true)),
-            new ScreenDef("打开手臂微调", ArmTuneScreen::new),
-            new ScreenDef("打开单模型适配", ModelProfileScreen::new),
-            new ScreenDef("当前模型信息", CurrentModelInfoScreen::new),
-            new ScreenDef("打开姿势校准 GUI", CalibrationScreen::new)
+    private final List<ScreenDef> SCREEN_BUTTONS = List.of(
+            new ScreenDef(tr("ysmvr.main.bone_bindings"), () -> new VrBindScreen(false)),
+            new ScreenDef(tr("ysmvr.main.size_settings"), () -> new VrBindScreen(true)),
+            new ScreenDef(tr("ysmvr.main.fine_tune_arms"), ArmTuneScreen::new),
+            new ScreenDef(tr("ysmvr.main.fit_this_model"), ModelProfileScreen::new),
+            new ScreenDef(tr("ysmvr.main.model_info"), CurrentModelInfoScreen::new),
+            new ScreenDef(tr("ysmvr.main.classic_calibration"), CalibrationScreen::new),
+            new ScreenDef(tr("ysmvr.main.setup_tracker_status"), ()->new MotionLabScreen(true)),
+            new ScreenDef(tr("ysmvr.main.model_profiles"), ProfileLibraryScreen::new)
     );
 
-    private static final List<ScreenDef> DEBUG_SCREENS = List.of(
-            new ScreenDef("打开骨骼查看器", BoneViewerScreen::new),
-            new ScreenDef("打开面部检查", FaceInspectScreen::new)
+    private final List<ScreenDef> DEBUG_SCREENS = List.of(
+            new ScreenDef(tr("ysmvr.main.bone_viewer"), BoneViewerScreen::new),
+            new ScreenDef(tr("ysmvr.main.inspect_face"), FaceInspectScreen::new),
+            new ScreenDef(tr("ysmvr.main.fbt_simulator"), MotionLabScreen::new)
     );
 
     public YsmVrMainScreen() {
-        super(Component.literal("YSM VR 设置"));
+        super(Component.literal(tr("ysmvr.main.ysm_vr_settings")));
     }
 
     @Override
@@ -123,6 +131,8 @@ public final class YsmVrMainScreen extends Screen {
     protected void init() {
         int panelX = panelLeft();
         int top = panelTop();
+        addRenderableWidget(new StyleButton(panelX + PANEL_W - 72, top + 3, 62, 16,
+                Component.literal(tr("ysmvr.main.quick_setup")), b -> QuickSetup.open(Minecraft.getInstance(), false)));
         // 顶部 5 个分类页签
         for (int i = 0; i < CATEGORIES.length; i++) {
             final int idx = i;
@@ -155,6 +165,7 @@ public final class YsmVrMainScreen extends Screen {
                     PANEL_W - 20, H, Component.literal(trackModeLabel()), b -> {
                 int next = (VrBodyConfig.trackingMode + 1) % 6;
                 VrBodyConfig.setTrackingMode(next);
+                QuickSetup.configured();
                 VrBindings.setManualMode(next >= 2 ? VrBindings.Mode.EXTENDED : VrBindings.Mode.SIMPLE);
                 b.setMessage(Component.literal(trackModeLabel()));
             });
@@ -179,7 +190,7 @@ public final class YsmVrMainScreen extends Screen {
             });
             addRenderableWidget(rightJoint);
             StyleButton armCal = new StyleButton(left, armY + 2 * (H + 2),
-                    PANEL_W - 20, H, Component.literal("手臂校准（T 字，打开校准 GUI）"), b -> {
+                    PANEL_W - 20, H, Component.literal(tr("ysmvr.main.calibrate_arms_t_pose")), b -> {
                 VrBodyConfig.setCalibrationStandingPose(false);
                 VrBodyConfig.setArmDirectRotation(true);
                 VrBodyConfig.save();
@@ -188,8 +199,9 @@ public final class YsmVrMainScreen extends Screen {
             addRenderableWidget(armCal);
 
             StyleButton fullCal = new StyleButton(left, armY + 3 * (H + 2),
-                    PANEL_W - 20, H, Component.literal("全身校准（T 字，实验）"), b -> {
+                    PANEL_W - 20, H, Component.literal(tr("ysmvr.main.full_body_t_pose_test_59")), b -> {
                 VrBodyConfig.setTrackingMode(5);
+                QuickSetup.configured();
                 VrBindings.setManualMode(VrBindings.Mode.EXTENDED);
                 VrBodyConfig.setCalibrationStandingPose(false);
                 VrBodyConfig.save();
@@ -208,8 +220,14 @@ public final class YsmVrMainScreen extends Screen {
         }
 
 
+        if(category==4) {
+            addRenderableWidget(new StyleButton(right,baseY+H+GAP,W,H,Component.literal(VrRecording.button()),b->{
+                VrRecording.toggle();
+                onClose();
+            }));
+        }
         addRenderableWidget(new StyleButton(width / 2 - 45, top + 196, 90, 16,
-                Component.literal("关闭"), b -> onClose()));
+                Component.literal(tr("ysmvr.main.close")), b -> onClose()));
     }
 
     @Override
@@ -222,18 +240,18 @@ public final class YsmVrMainScreen extends Screen {
         super.onClose();
     }
     private static String rightJointModeLabel() {
-        String[] names = {"无", "X", "Y", "Z", "全部", "屏蔽tracker"};
+        String[] names = {tr("ysmvr.main.none"), "X", "Y", "Z", tr("ysmvr.main.all"), tr("ysmvr.main.ignore_tracker")};
         int m = Math.max(0, Math.min(5, VrBodyConfig.rightJointMode));
-        return "右臂关节修正: " + names[m] + "（点击切换）";
+        return tr("ysmvr.main.r_arm") + names[m] + tr("ysmvr.main.click");
     }
     private static String leftJointModeLabel() {
-        String[] names = {"无", "X", "Y", "Z", "全部", "屏蔽tracker"};
+        String[] names = {tr("ysmvr.main.none"), "X", "Y", "Z", tr("ysmvr.main.all"), tr("ysmvr.main.ignore_tracker")};
         int m = Math.max(0, Math.min(5, VrBodyConfig.leftJointMode));
-        return "左臂关节修正: " + names[m] + "（点击切换）";
+        return tr("ysmvr.main.l_arm") + names[m] + tr("ysmvr.main.click");
     }
-    private static String trackModeLabel() {
+    private String trackModeLabel() {
         int mode = Math.max(0, Math.min(5, VrBodyConfig.trackingMode));
-        return "追踪模式: " + TRACK_MODES[mode] + "（点击切换）";
+        return tr("ysmvr.main.tracking") + TRACK_MODES[mode] + tr("ysmvr.main.click");
     }
 
     private void switchCategory(int index) {
@@ -264,12 +282,12 @@ public final class YsmVrMainScreen extends Screen {
         graphics.fill(panelX, panelY, panelX + PANEL_W, panelY + 2, BORDER);
         graphics.fill(panelX, panelY + 228, panelX + PANEL_W, panelY + 230, BORDER);
 
-        graphics.drawString(font, "YSM VR 设置", panelX + 10, panelY + 2, TEXT, false);
-        graphics.drawString(font, "分类: " + CATEGORIES[category] + "  |  滚轮/顶部页签切换",
+        UiText.fit(graphics, 226, font, tr("ysmvr.main.ysm_vr_settings"), panelX + 10, panelY + 2, TEXT, false);
+        UiText.fit(graphics, 226, font, tr("ysmvr.main.tab") + CATEGORIES[category] + tr("ysmvr.main.scroll_or_select_a_tab"),
                 panelX + 10, panelY + 12, TEXT_DIM, false);
-        graphics.drawString(font, "调试页可放置暂时用不到的开关；子界面仍在界面页。",
+        UiText.fit(graphics, PANEL_W-20, font, tr("ysmvr.main.menus_for_profiles_and_calibration_debug_for"),
                 panelX + 10, panelY + 214, TEXT_DIM, false);
-        graphics.drawString(font, "打开：YSM 轮盘动作 GUI / key.ysmvr.open_main / /ysmvr main",
+        UiText.fit(graphics, PANEL_W-20, font, tr("ysmvr.main.open_via_the_ysm_wheel_settings_key"),
                 panelX + 10, panelY + 222, TEXT_DIM, false);
         super.render(graphics, mouseX, mouseY, partialTick);
     }    /** VRChat 风格深色圆角感按钮（用矩形+高亮边框模拟）。 */
@@ -296,7 +314,7 @@ public final class YsmVrMainScreen extends Screen {
                         getY() + getHeight(), 0x80FFFFFF);
             }
             int textColor = hover ? 0xFFFFFFFF : 0xFFE8EDF2;
-            graphics.drawString(net.minecraft.client.Minecraft.getInstance().font,
+            UiText.fit(graphics, getWidth()-13, net.minecraft.client.Minecraft.getInstance().font,
                     getMessage().getString(), getX() + 8, getY() + (getHeight() - 8) / 2,
                     textColor, false);
         }
@@ -327,7 +345,7 @@ public final class YsmVrMainScreen extends Screen {
 
         private void updateLabel() {
             boolean on = Boolean.TRUE.equals(getter.get());
-            setMessage(Component.literal(name + ": " + (on ? "开" : "关")));
+            setMessage(Component.literal(name + ": " + (on ? tr("ysmvr.main.on") : tr("ysmvr.main.off"))));
             setAccent(on ? 0xFF36D399 : OFF);
         }
     }

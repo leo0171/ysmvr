@@ -1,5 +1,7 @@
 package com.elfmcys.ysmvr;
 
+import static com.elfmcys.ysmvr.lab.Texts.tr;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraftforge.api.distmarker.Dist;
@@ -52,10 +54,24 @@ public final class VrCalibration {
 
     /** 状态机：-1 空闲；>0 摆姿势倒计时；-2 等待/采集中；-3 采集完成待应用。 */
     private static int pending = -1;
+    // Only requests started by the guide have an owner. The existing calibration entries remain independent.
+    private static CalibrationGuide guideOwner;
+    private static FullBodyCalibration.GuideSnapshot guideSnapshot;
+
+    private static void endGuide(boolean committed) {
+        if (!committed && guideSnapshot != null) guideSnapshot.restore();
+        guideSnapshot = null;
+        guideOwner = null;
+    }
     private static int waits;
     private static boolean capturing;
     private static boolean lastSuccess;
     private static int framesRemaining;
+    private static WingspanFit wingspan;
+    private static String spanModel;
+    private static double spanModelM, spanRoomM;
+    private static Vector3f spanLeftAxis, spanRightAxis;
+    private static Vector3f spanLeftSole, spanRightSole;
     /** 本帧最后一次写入值（骨骼名 → {rx, ry, rz} 弧度）。 */
     private static final Map<String, float[]> FRAME = new HashMap<>();
     /** 多帧四元数累加。 */
@@ -128,10 +144,14 @@ public final class VrCalibration {
     }
 
     private static synchronized void request(int settleTicks, int frames) {
+        endGuide(false);
         pending = Math.max(1, settleTicks);
         waits = 0;
         capturing = false;
         framesRemaining = Math.max(1, frames);
+        wingspan = VrBodyConfig.trackingMode == 5 && !VrBodyConfig.calibrationStandingPose
+                ? new WingspanFit(framesRemaining) : null;
+        spanModel = null;
         lastSuccess = false;
         FRAME.clear();
         ACCUM.clear();
@@ -140,6 +160,21 @@ public final class VrCalibration {
     /** 是否处于校准流程中。 */
     public static synchronized boolean isPending() {
         return pending != -1;
+    }
+
+    static synchronized boolean requestGuided(CalibrationGuide owner) {
+        if(isPending())return false;
+        request(60);
+        guideOwner=owner;
+        return true;
+    }
+
+    static synchronized int guideCountdown(CalibrationGuide owner) {
+        return owner==guideOwner?Math.max(0,(pending+19)/20):0;
+    }
+
+    static synchronized void cancelGuided(CalibrationGuide owner) {
+        if(guideOwner==owner)finish(tr("ysmvr.calibrate.guide_cancelled_binding_offsets_unchanged"));
     }
 
     /** 上一次校准流程是否成功应用（GUI 提示用）。 */
@@ -171,11 +206,25 @@ public final class VrCalibration {
         FRAME.put(boneName, new float[]{rx, ry, rz});
     }
 
+    static synchronized void recordWingspan(String key, double model, double room, Vector3f leftAxis, Vector3f rightAxis,
+                                            Vector3f leftSole, Vector3f rightSole) {
+        if (!capturing || wingspan == null) return;
+        spanModel = key;
+        spanModelM = model;
+        spanRoomM = room;
+        spanLeftAxis = leftAxis;
+        spanRightAxis = rightAxis;
+        spanLeftSole = leftSole;
+        spanRightSole = rightSole;
+    }
+
     /** tracker 侧：渲染帧结束；累计本帧数据，采满预设帧数后转入待应用状态。 */
     static synchronized void endFrameCapture() {
-        if (!capturing || FRAME.isEmpty()) {
-            return;
+        if (wingspan != null && spanModel != null && capturing && !FRAME.isEmpty()) {
+            wingspan.add(spanModel, spanModelM, spanRoomM, spanLeftAxis, spanRightAxis, spanLeftSole, spanRightSole);
         }
+        spanModel = null;
+        if (!capturing || FRAME.isEmpty()) return;
         for (var e : FRAME.entrySet()) {
             var v = e.getValue();
             // store 是渲染器 Rz·Ry·Rx 约定，四元数按同一约定构建
@@ -196,16 +245,22 @@ public final class VrCalibration {
             return;
         }
         synchronized (VrCalibration.class) {
+            if(guideOwner!=null&&!guideOwner.captureReady()){
+                finish(tr("ysmvr.calibrate.device_or_model_changed_calibration_cancelled"));
+                return;
+            }
             switch (pending) {
                 case -2 -> {
                     // 等待 tracker 的采集帧（VR 未激活时 tracker 不运行 → 超时）
                     if (++waits > TIMEOUT_TICKS) {
-                        finish("校准超时：没有捕获到追踪数据（VR 追踪是否开启？）");
+                        finish(tr("ysmvr.calibrate.timeout_no_tracking_data_check_vr_tracking"));
                     }
                 }
                 case -3 -> apply();
                 default -> {
                     if (pending > 0 && --pending == 0) {
+                        if (guideOwner != null && VrBodyConfig.trackingMode == 5)
+                            guideSnapshot = new FullBodyCalibration.GuideSnapshot();
                         FRAME.clear();
                         ACCUM.clear();
                         waits = 0;
@@ -225,7 +280,7 @@ public final class VrCalibration {
     private static void apply() {
         pending = -1;
         if (ACCUM.isEmpty()) {
-            finish("校准失败：本帧没有骨骼被驱动");
+            finish(tr("ysmvr.calibrate.calibration_failed_no_bones_driven"));
             return;
         }
         int n = 0;
@@ -253,12 +308,42 @@ public final class VrCalibration {
         }
         VrBindings.save();
         lastSuccess = n > 0;
+        endGuide(lastSuccess);
         var mc = Minecraft.getInstance();
         if (mc.player != null) {
             mc.player.displayClientMessage(Component.literal(
-                    "[ysmvr] " + (autoRequested ? "自动" : "姿势") + "校准完成：已更新 "
-                            + n + " 条绑定偏移（覆盖写入）"), false);
+                    "[ysmvr] " + (autoRequested ? tr("ysmvr.profile.auto") : tr("ysmvr.calibrate.pose")) + tr("ysmvr.calibrate.calibration_complete_updated")
+                            + n + tr("ysmvr.calibrate.binding_offsets")), false);
         }
+        if (wingspan != null && lastSuccess && mc.player != null) {
+            var bridge = ActiveBridge.get();
+            String key = ModelProfileStore.currentKey(mc.player, bridge);
+            float size = wingspan.playerSize(key);
+            if (Float.isFinite(size) && bridge != null && VrBodyConfig.trackingMode == 5) {
+                var profile = ModelProfileStore.getByKey(key);
+                profile.playerSizeOverride = size;
+                VrBodyConfig.setScaleEnabled(false);
+                ModelProfileStore.saveCurrentBodyConfig(mc.player, bridge);
+                var leftAxis = wingspan.armAxis(true);
+                var rightAxis = wingspan.armAxis(false);
+                var leftSole = wingspan.soleAxis(true);
+                var rightSole = wingspan.soleAxis(false);
+                FullBodyCalibration.setSensorAxes(mc.player, key, leftAxis, rightAxis, leftSole, rightSole);
+                mc.player.displayClientMessage(Component.literal(String.format(java.util.Locale.ROOT,
+                        tr("ysmvr.calibrate.ysmvr_span_3fx_upper_arms_l_s"),
+                        size, leftAxis == null ? tr("ysmvr.calibrate.missed") : tr("ysmvr.calibrate.recorded"), rightAxis == null ? tr("ysmvr.calibrate.missed") : tr("ysmvr.calibrate.recorded"),
+                        leftSole == null ? tr("ysmvr.calibrate.missed") : tr("ysmvr.calibrate.recorded"), rightSole == null ? tr("ysmvr.calibrate.missed") : tr("ysmvr.calibrate.recorded"))), false);
+                YsmVrMod.LOGGER.info("[ysmvr] soleCalibration model={} leftSensorUp={} rightSensorUp={}", key, leftSole, rightSole);
+                YsmVrMod.LOGGER.info("[ysmvr] upperArmCalibration model={} leftSensorAxis={} rightSensorAxis={}",
+                        key, leftAxis, rightAxis);
+                YsmVrMod.LOGGER.info("[ysmvr] wingspan model={} modelM={} roomM={} playerSize={}",
+                        key, wingspan.modelSpan(), wingspan.roomSpan(), size);
+            } else {
+                mc.player.displayClientMessage(Component.literal(
+                        tr("ysmvr.calibrate.ysmvr_span_unchanged_check_waist_and_hands")), false);
+            }
+        }
+        wingspan = null;
         ACCUM.clear();
         FRAME.clear();
         autoRequested = false;
@@ -276,6 +361,9 @@ public final class VrCalibration {
     }
 
     private static void finish(String message) {
+        endGuide(false);
+        wingspan = null;
+        spanModel = null;
         pending = -1;
         capturing = false;
         lastSuccess = false;

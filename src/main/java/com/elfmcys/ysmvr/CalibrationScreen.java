@@ -1,5 +1,7 @@
 package com.elfmcys.ysmvr;
 
+import static com.elfmcys.ysmvr.lab.Texts.tr;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -104,7 +106,7 @@ public final class CalibrationScreen extends Screen {
     private ClientLevel poseDollLevel;
 
     public CalibrationScreen() {
-        super(Component.literal("姿势校准"));
+        super(Component.literal(tr("ysmvr.bind.pose_calibration")));
     }
 
     @Override
@@ -116,10 +118,10 @@ public final class CalibrationScreen extends Screen {
     protected void init() {
         standingPose = VrBodyConfig.calibrationStandingPose;
         // 第 1 行：自动校准 / 手臂微调
-        addRenderableWidget(Button.builder(Component.literal("自动校准（保持当前姿势）"),
+        addRenderableWidget(Button.builder(Component.literal(tr("ysmvr.calibrate.auto_hold_pose")),
                         b -> startAutoCalibration())
                 .bounds(width / 2 - 150, height - 74, 145, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("手臂微调"), b ->
+        addRenderableWidget(Button.builder(Component.literal(tr("ysmvr.calibrate.tune_arms")), b ->
                         Minecraft.getInstance().setScreen(new ArmTuneScreen()))
                 .bounds(width / 2 + 5, height - 74, 145, 20).build());
         // 第 2 行：目标姿势
@@ -131,7 +133,7 @@ public final class CalibrationScreen extends Screen {
                         b -> startCountdown())
                 .bounds(width / 2 - 150, height - 26, 240, 20).build();
         addRenderableWidget(startButton);
-        addRenderableWidget(Button.builder(Component.literal("关闭"), b -> onClose())
+        addRenderableWidget(Button.builder(Component.literal(tr("ysmvr.main.close")), b -> onClose())
                 .bounds(width / 2 + 96, height - 26, 56, 20).build());
         refreshButtonLabel();
     }
@@ -156,19 +158,19 @@ public final class CalibrationScreen extends Screen {
 
     private Component modeButtonLabel() {
         return Component.literal(standingPose
-                ? "目标姿势：自然站立（旧版，点击切 T 字）"
-                : "目标姿势：T 字（点击切换自然站立）");
+                ? tr("ysmvr.calibrate.standing_target_click_for_t")
+                : tr("ysmvr.calibrate.t_pose_target_click_to_stand"));
     }
 
     /** 当前目标姿势名，用于标题/提示文案。 */
     private String modeName() {
-        return standingPose ? "自然站立" : "T 字";
+        return standingPose ? tr("ysmvr.motion.relaxed_stance") : tr("ysmvr.calibrate.t_pose");
     }
 
     private String startButtonText() {
         return standingPose
-                ? "开始校准（3 秒内保持站立）"
-                : "开始校准（3 秒内摆好 T 字）";
+                ? tr("ysmvr.calibrate.start_stand_in_3_s")
+                : tr("ysmvr.calibrate.start_t_pose_in_3_s");
     }
 
     private void startCountdown() {
@@ -187,11 +189,11 @@ public final class CalibrationScreen extends Screen {
         }
         String text = switch (state) {
             case STATE_COUNTDOWN -> standingPose
-                    ? String.format("倒计时 %.1f 秒…（保持站立）", Math.max(0f, remainingSeconds()))
-                    : String.format("倒计时 %.1f 秒…", Math.max(0f, remainingSeconds()));
+                    ? String.format(tr("ysmvr.calibrate.stand_still_1f_s"), Math.max(0f, remainingSeconds()))
+                    : String.format(tr("ysmvr.calibrate.starting_in_1f_s"), Math.max(0f, remainingSeconds()));
             case STATE_CAPTURING -> VrCalibration.isAuto()
-                    ? "自动校准采集中…" : "正在采集姿势…";
-            case STATE_DONE -> "再次校准";
+                    ? tr("ysmvr.calibrate.auto_capture") : tr("ysmvr.calibrate.capturing_pose");
+            case STATE_DONE -> tr("ysmvr.calibrate.recalibrate");
             default -> startButtonText();
         };
         startButton.setMessage(Component.literal(text));
@@ -227,36 +229,36 @@ public final class CalibrationScreen extends Screen {
         float leftX = Math.max(58f, width * 0.18f);
         float rightX = Math.min(width - 58f, width * 0.82f);
 
-        graphics.drawCenteredString(font, "姿势校准 · 目标：" + modeName(), width / 2, 6, COLOR_TITLE);
-        graphics.drawCenteredString(font, "中央＝原版实时姿势叠在 YSM " + modeName() + " 上 · 两角为纯模型",
+        UiText.center(graphics, font, tr("ysmvr.calibrate.calibration_target") + modeName(), width / 2, 6, COLOR_TITLE);
+        UiText.center(graphics, font, tr("ysmvr.calibrate.center_live_pose_over_ysm") + modeName() + tr("ysmvr.calibrate.corners_show_each_alone"),
                 width / 2, 18, COLOR_HINT);
 
         RemotePlayer doll = poseDoll(player);
 
         // ── 左上角：纯 YSM 目标模型（自然站立或 T 字）──
-        graphics.drawCenteredString(font, "YSM " + modeName() + "（纯）", (int) leftX, 34, COLOR_LABEL);
+        UiText.center(graphics, font, "YSM " + modeName() + tr("ysmvr.calibrate.alone"), (int) leftX, 34, COLOR_LABEL);
         if (bridge != null && player != null) {
             renderYsmDoll(bridge, player, leftX, cornerYsmY, CORNER_SCALE, partialTick, !standingPose);
         } else {
-            graphics.drawCenteredString(font, "YSM 模型未加载",
+            UiText.center(graphics, font, tr("ysmvr.calibrate.ysm_model_not_loaded"),
                     (int) leftX, (int) (cornerFeetY - 20f), COLOR_WARN);
         }
         graphics.flush();
 
         // ── 右上角：纯原版模型（当前姿势）──
-        graphics.drawCenteredString(font, "原版模型（纯）", (int) rightX, 34, COLOR_LABEL);
+        UiText.center(graphics, font, tr("ysmvr.calibrate.vanilla_only"), (int) rightX, 34, COLOR_LABEL);
         if (doll != null) {
             renderVanillaDoll(graphics, doll, rightX, cornerFeetY, CORNER_SCALE);
         } else {
-            graphics.drawCenteredString(font, "无追踪数据",
+            UiText.center(graphics, font, tr("ysmvr.calibrate.no_tracking_data"),
                     (int) rightX, (int) (cornerFeetY - 20f), COLOR_WARN);
         }
         graphics.flush();
 
         // ── 中央：YSM 目标姿势（后层）＋ 原版实时姿势（前层，脚底对齐、同位置）──
-        graphics.drawCenteredString(font,
+        UiText.center(graphics, font,
                 String.format(java.util.Locale.ROOT,
-                        "叠加：原版（前）＋ YSM %s（后） · 滚轮 %.2fx", modeName(), vanillaOverlayScale),
+                        tr("ysmvr.calibrate.live_front_ysm_s_behind_zoom_2fx"), modeName(), vanillaOverlayScale),
                 width / 2, (int) Math.max(40f, centerFeetY - 96f), COLOR_LABEL);
         if (bridge != null && player != null) {
             renderYsmDoll(bridge, player, centerX, centerYsmY, CENTER_YSM_SCALE, partialTick, !standingPose);
@@ -274,7 +276,7 @@ public final class CalibrationScreen extends Screen {
                 pose.popPose();
             }
         } else {
-            graphics.drawCenteredString(font, "无追踪数据（VR 追踪未开启？）",
+            UiText.center(graphics, font, tr("ysmvr.calibrate.no_data_is_vr_tracking_on"),
                     width / 2, (int) (centerFeetY - 30f), COLOR_WARN);
         }
         graphics.flush();
@@ -284,19 +286,19 @@ public final class CalibrationScreen extends Screen {
         // ── 状态提示 ──
         String status = switch (state) {
             case STATE_COUNTDOWN -> standingPose
-                    ? String.format("请在 %.1f 秒内保持自然站立（手臂自然下垂）…",
+                    ? String.format(tr("ysmvr.calibrate.stand_naturally_arms_down_for_1f_s"),
                             Math.max(0f, remainingSeconds()))
-                    : String.format("请在 %.1f 秒内摆好 T 字…", Math.max(0f, remainingSeconds()));
+                    : String.format(tr("ysmvr.calibrate.take_a_t_pose_within_1f_s"), Math.max(0f, remainingSeconds()));
             case STATE_CAPTURING -> VrCalibration.isAuto()
-                    ? "自动校准采集中（保持当前姿势）…" : "正在采集姿势…";
+                    ? tr("ysmvr.calibrate.auto_capture_hold_your_pose") : tr("ysmvr.calibrate.capturing_pose");
             case STATE_DONE -> VrCalibration.lastSuccess()
-                    ? "校准完成：已更新绑定偏移（可再次校准微调）"
-                    : "校准结束：查看聊天栏提示（可能需要开启 VR 追踪）";
+                    ? tr("ysmvr.calibrate.offsets_updated_recalibrate_to_refine")
+                    : tr("ysmvr.calibrate.check_chat_vr_tracking_may_need_enabling");
             default -> standingPose
-                    ? "站直让原版模型与后面的 YSM 站立姿势重合；点\"自动校准\"可立即取当前姿势，或点\"开始校准\"走 3 秒流程"
-                    : "中央错位处会露出 YSM 轮廓；点\"自动校准\"立即取当前 T 字，或点\"开始校准\"走 3 秒流程";
+                    ? tr("ysmvr.calibrate.stand_and_align_auto_captures_now_start")
+                    : tr("ysmvr.calibrate.ysm_edges_show_mismatch_auto_now_or");
         };
-        graphics.drawCenteredString(font, status, width / 2, height - 94,
+        UiText.center(graphics, font, status, width / 2, height - 94,
                 state == STATE_DONE ? (VrCalibration.lastSuccess() ? COLOR_GOOD : COLOR_WARN) : COLOR_HINT);
 
         super.render(graphics, mouseX, mouseY, partialTick);

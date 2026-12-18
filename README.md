@@ -5,7 +5,15 @@
 
 ## 当前版本
 
-**v0.3.33-dev（测试版）**
+**v0.3.99-dev（测试版）**
+
+游戏内跟随 Minecraft 当前语言。桌面模拟器通过窗口左上角的语言菜单切换，选择会单独记住。现支持简体中文、繁體中文、English、日本語、한국어、Русский、Deutsch、Français、Español、文言（華夏）、LOLCAT 和 Pirate Speak。见[语言设置](docs/languages.md)。
+
+无需头显即可打开[桌面全身追踪模拟器](docs/desktop-simulator.md)。从 Release 下载桌面 JAR 并用 Java 17 运行，或在游戏里输入 `/ysmvr sim gui`。两个入口共用模拟输入和回放文件，均不改动模式 5 的正式追踪逻辑。
+
+模拟器可读取本机 OpenYSM 默认女生模型。左侧显示输入和联动，右侧显示四肢 IK 结果。试试第 3 页的「41 右脚掉线」，按「下一处」定位到第 73 帧。共 42 个预设动作，可用 K 组合关键帧，也能在「人体实验」里改变身材和肩、背、重心的动作。详见[异常定位和关键帧操作](docs/desktop-simulator.md)。
+
+游戏内「总设置 → 界面」新增「校准向导与追踪状态」和「模型配置管理」。模拟器顶部的向导演示只读取模拟输入。戴上头显后在游戏中用 `/ysmvrrec 20` 录制 20 秒 Vivecraft 房间姿态，`/ysmvrrec stop` 提前保存。回放文件只保存在本机。
 
 本项目当前是兼容 Vivecraft + Yes Steve Model 的客户端追踪适配测试版，
 核心功能仍在实机迭代中，接口与行为可能随版本变化。
@@ -15,7 +23,7 @@
 | Minecraft | 1.20.1 |
 | Forge | 1.20.1-47.4.3 |
 | Vivecraft | 1.20.1 1.3.x（开发期参考 1.3.15） |
-| 官方 Yes Steve Model | 3.0-dev 源码构建 |
+| 官方 Yes Steve Model | 旧 3.0-dev 接口实验，公开 3.0 快照需独立适配 |
 | ModernYSM / OpenYSM | 2.6.x 社区重实现 |
 
 - 客户端 mod，仅驱动本地玩家 YSM 模型姿态；
@@ -23,11 +31,11 @@
 - 新增模式 5 `全身（T字校准实验）`：通过 T 字校准让完整身体跟随玩家，
   包含躺下 / 趴下 Root 适配，目前仍属实验功能。
 
-## 支持平台（二选一，自动探测）
+## 运行平台
 
 | 平台 | modId | 说明 |
 |---|---|---|
-| 官方 YSM 3.0 | `ysm` | 源码构建，需 `@YsmExtension` checker 通过 |
+| 官方 YSM 3.0 | `ysm` | 源码保留早期 3.0-dev 桥接。此发布版的运行目标是 OpenYSM |
 | ModernYSM 2.6.x | `yes_steve_model` | 社区重实现（OpenYSM），替代官方混淆 2.6.5 |
 
 运行时按已加载 mod 自动选择桥接（[ActiveBridge.java](src/main/java/com/elfmcys/ysmvr/ActiveBridge.java)）。
@@ -54,7 +62,7 @@
 - Minecraft 1.20.1 Forge 开发环境（由 `legacyForge` / NeoForge ModDevGradle 自动下载）；
 - Gradle Wrapper（仓库自带 `gradlew` / `gradlew.bat`）。
 
-### 2. 平台依赖 dev jar（二选一或都准备）
+### 2. 平台依赖 dev jar（编译需准备两份）
 
 | 依赖 | 说明 | 默认路径属性 |
 |---|---|---|
@@ -86,7 +94,7 @@ mods 目录需要（二选一平台）：
 
 - **ModernYSM 路线（当前验证目标）**：`openysm-forge-*.jar`（forge 构建产物）+
   Vivecraft Mod 1.20.1  1.3.0 + 本模组 jar + Forge 1.20.1
-- **官方 3.0 路线**：含 `assets/ysm/builtin-index.json` 的完整 3.0 jar（需原生工具链构建）
+- **官方公开 3.0 快照**：请使用对应的联调版本。
 
 ## 调试指令（客户端）
 
@@ -110,26 +118,9 @@ mods 目录需要（二选一平台）：
 - 不包含 Minecraft / Forge / Vivecraft / YSM / OpenYSM 本体或美术资源；
 - 使用前请确认所安装的各个 mod 版本与上表兼容。
 
-## 发布新版本
-
-本仓库的 GitHub Actions（`.github/workflows/release.yml`）在推送 `v*` tag 时：
-校验 tag 与 `gradle.properties` 的 `mod_version` 一致，然后创建 Release（`-dev` 后缀自动标为 prerelease）。
-
-**它不构建 jar**：编译依赖两个平台 dev jar（见上文「构建前置依赖」），无法在 CI 中取得。
-jar 在本机构建后附加即可，推荐用仓库自带脚本一条命令完成：
-
-```powershell
-$env:GITHUB_TOKEN = '<你的 token>'
-.\scripts\release.ps1 -Version 0.3.34-dev -NotesFile .\release-notes.md
-```
-
-该脚本会依次：更新 `gradle.properties` → `gradlew build` → 提交 → 打 tag → 推送 → 创建 Release → 上传 jar（并打印 SHA256）。
-
 ## 许可证
 
 本项目采用 **GNU Lesser General Public License v3.0 (LGPL-3.0)**。
-
-Copyright (C) 2026 ysmvr contributors。
 
 - 完整许可证见 [LICENSE](LICENSE)；
 - 第三方组件与归属见 [THIRD-PARTY.md](THIRD-PARTY.md)；

@@ -31,10 +31,6 @@ ysmvr 采用 LGPL-3.0 授权。以下第三方组件仅作为编译期依赖或�
 `gradle.properties` 中的 YSM / ModernYSM dev jar 路径指向本地构建，
 不包含在本仓库中。使用本项目构建时需自行准备对应依赖并遵守其许可证。
 
-### 编译期 API 桩（摘自 Vivecraft 源码，LGPL-3.0）
+### 编译期 API 桩
 
-- `src/stubs` 下的类型签名与文件注释摘自 Vivecraft 源码
-  （<https://github.com/Vivecraft/VivecraftMod>，LGPL-3.0），并裁剪为编译 Mixin 所需的最小集合；
-- 它们只参与编译，不会打进最终 jar；运行时使用 Vivecraft 本体提供的真实类；
-- 本仓库整体采用 LGPL-3.0，因此与该部分来源许可一致；
-  若单独再分发这些文件，请保留其 LGPL-3.0 归属与版权声明。
+src/stubs 目录只包含为编译 Mixin 所需的 Vivecraft API 类型签名/空实现，不包含 Vivecraft 的实现代码或资源；运行时使用 Vivecraft 本体提供的真实类。

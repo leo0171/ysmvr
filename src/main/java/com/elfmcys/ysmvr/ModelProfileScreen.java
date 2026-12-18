@@ -1,5 +1,7 @@
 package com.elfmcys.ysmvr;
 
+import static com.elfmcys.ysmvr.lab.Texts.tr;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -34,9 +36,9 @@ public final class ModelProfileScreen extends Screen {
     private static final float ROT_MAX = 180f;
     private static final float ROT_STEP = 1.0f;
 
-    private static final String[] MODES = {
-            "模型整体偏移", "当前动画偏移", "移动中偏移",
-            "主手物品偏移", "副手物品偏移", "攻击动画调整", "手持武器/物品动画调整"
+    private final String[] MODES = {
+            tr("ysmvr.fit.model_offset"), tr("ysmvr.fit.animation_offset"), tr("ysmvr.fit.moving_offset"),
+            tr("ysmvr.fit.main_item_offset"), tr("ysmvr.fit.off_hand_item"), tr("ysmvr.fit.attack_adjustment"), tr("ysmvr.fit.held_item_animation")
     };
 
     private static final int COLOR_TITLE = 0xFFFFFFFF;
@@ -67,7 +69,7 @@ public final class ModelProfileScreen extends Screen {
 
 
     public ModelProfileScreen() {
-        super(Component.literal("单模型适配"));
+        super(Component.literal(tr("ysmvr.fit.model_fit")));
         this.player = Minecraft.getInstance().player;
         this.bridge = ActiveBridge.get();
         this.modelKey = ModelProfileStore.currentKey(player, bridge);
@@ -120,16 +122,16 @@ public final class ModelProfileScreen extends Screen {
         addRenderableWidget(sry);
         addRenderableWidget(srz);
 
-        modeButton = Button.builder(modeLabel(), b -> openList("选择编辑模式", List.of(MODES), editMode, idx -> {
+        modeButton = Button.builder(modeLabel(), b -> openList(tr("ysmvr.fit.choose_edit_mode"), List.of(MODES), editMode, idx -> {
             editMode = idx;
             loadWorkingValues();
             markDirty();
         })).bounds(left, top + 76, 400, 20).build();
-        mainButton = Button.builder(mainLabel(), b -> openList("选择主手骨骼", mainCandidates, mainIndex, idx -> {
+        mainButton = Button.builder(mainLabel(), b -> openList(tr("ysmvr.fit.pick_main_hand_bone"), mainCandidates, mainIndex, idx -> {
             mainIndex = idx;
             markDirty();
         })).bounds(left, top + 100, 195, 20).build();
-        offButton = Button.builder(offLabel(), b -> openList("选择副手骨骼", offCandidates, offIndex, idx -> {
+        offButton = Button.builder(offLabel(), b -> openList(tr("ysmvr.fit.pick_off_hand_bone"), offCandidates, offIndex, idx -> {
             offIndex = idx;
             markDirty();
         })).bounds(left + 205, top + 100, 195, 20).build();
@@ -137,28 +139,28 @@ public final class ModelProfileScreen extends Screen {
         addRenderableWidget(mainButton);
         addRenderableWidget(offButton);
 
-        addRenderableWidget(Button.builder(Component.literal("清除当前模式"), b -> {
+        addRenderableWidget(Button.builder(Component.literal(tr("ysmvr.fit.clear_this_mode")), b -> {
             clearCurrentMode();
             loadWorkingValues();
             dirty = false;
             updateSaveButton();
         }).bounds(left, top + 128, 195, 20).build());
 
-        saveButton = Button.builder(Component.literal("保存"), b -> {
+        saveButton = Button.builder(Component.literal(tr("ysmvr.fit.save")), b -> {
             applyAll();
             dirty = false;
             updateSaveButton();
-            b.setMessage(Component.literal("已保存"));
+            b.setMessage(Component.literal(tr("ysmvr.fit.saved")));
         }).bounds(left + 205, top + 128, 195, 20).build();
         addRenderableWidget(saveButton);
 
-        addRenderableWidget(Button.builder(Component.literal("重置本模型"), b -> {
+        addRenderableWidget(Button.builder(Component.literal(tr("ysmvr.fit.reset_this_model")), b -> {
             ModelProfileStore.reset(player, bridge);
             loadWorkingValues();
             dirty = false;
             updateSaveButton();
         }).bounds(left, top + 152, 195, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("关闭"), b -> onClose())
+        addRenderableWidget(Button.builder(Component.literal(tr("ysmvr.main.close")), b -> onClose())
                 .bounds(left + 205, top + 152, 195, 20).build());
 
         updateSaveButton();
@@ -273,7 +275,7 @@ public final class ModelProfileScreen extends Screen {
             return;
         }
         saveButton.active = dirty;
-        saveButton.setMessage(Component.literal(dirty ? "保存 *" : "保存"));
+        saveButton.setMessage(Component.literal(dirty ? tr("ysmvr.fit.save_605") : tr("ysmvr.fit.save")));
     }
 
     private void applyAll() {
@@ -302,8 +304,7 @@ public final class ModelProfileScreen extends Screen {
         ModelProfileStore.setArmBones(player, bridge,
                 mainCandidates.get(mainIndex), offCandidates.get(offIndex));
         // 单个保存按钮同时保存当前玩家/模型大小为本模型覆盖。
-        ModelProfileStore.setModelScaleOverride(player, bridge, VrBodyConfig.modelScale);
-        ModelProfileStore.setPlayerSizeOverride(player, bridge, VrBodyConfig.playerSize);
+        ModelProfileStore.saveEffectiveSizes(player, bridge);
     }
 
     private void clearCurrentMode() {
@@ -331,23 +332,23 @@ public final class ModelProfileScreen extends Screen {
     }
 
     private Component modeLabel() {
-        return Component.literal("编辑模式: " + MODES[editMode] + "  ");
+        return Component.literal(tr("ysmvr.fit.edit") + MODES[editMode] + "  ");
     }
 
     private Component mainLabel() {
-        return Component.literal("主手骨骼: " + boneName(mainCandidates, mainIndex) + "  ");
+        return Component.literal(tr("ysmvr.fit.main_bone") + boneName(mainCandidates, mainIndex) + "  ");
     }
 
     private Component offLabel() {
-        return Component.literal("副手骨骼: " + boneName(offCandidates, offIndex) + "  ");
+        return Component.literal(tr("ysmvr.fit.off_bone") + boneName(offCandidates, offIndex) + "  ");
     }
 
     private static String boneName(List<String> list, int index) {
         if (list.isEmpty() || index < 0 || index >= list.size()) {
-            return "（自动）";
+            return tr("ysmvr.fit.auto");
         }
         String s = list.get(index);
-        return s.isEmpty() ? "（自动）" : s;
+        return s.isEmpty() ? tr("ysmvr.fit.auto") : s;
     }
 
     /** 打开分页选择界面。 */
@@ -376,14 +377,14 @@ public final class ModelProfileScreen extends Screen {
 @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         renderBackground(graphics);
-        graphics.drawCenteredString(font, "单模型适配（按模型 id 保存）", width / 2, height / 2 - 145, COLOR_TITLE);
-        graphics.drawCenteredString(font, "模型: " + modelKey, width / 2, height / 2 - 132, COLOR_GOOD);
-        graphics.drawCenteredString(font,
-                "位置 XYZ + 旋转 XYZ；只有一个保存按钮，改动后才会亮起。",
+        UiText.center(graphics, font, tr("ysmvr.fit.fit_by_model_id"), width / 2, height / 2 - 145, COLOR_TITLE);
+        UiText.center(graphics, font, tr("ysmvr.fit.model") + modelKey, width / 2, height / 2 - 132, COLOR_GOOD);
+        UiText.center(graphics, font,
+                tr("ysmvr.fit.position_and_rotation_xyz_save_activates_after"),
                 width / 2, height / 2 - 119, COLOR_DIM);
         super.render(graphics, mouseX, mouseY, partialTick);
         if (!supportsRotation()) {
-            graphics.drawCenteredString(font, "当前模式不应用旋转（只保存位置）",
+            UiText.center(graphics, font, tr("ysmvr.fit.this_mode_saves_position_only"),
                     width / 2, height / 2 + 70, COLOR_DIM);
         }
     }
@@ -422,7 +423,7 @@ public final class ModelProfileScreen extends Screen {
 
         @Override
         protected void updateMessage() {
-            String prefix = (rotation ? "旋转 " : "偏移 ") + switch (axis) {
+            String prefix = (rotation ? tr("ysmvr.fit.rotate") : tr("ysmvr.fit.offset")) + switch (axis) {
                 case 0 -> "X: ";
                 case 1 -> "Y: ";
                 default -> "Z: ";

@@ -1,8 +1,11 @@
 package com.elfmcys.ysmvr;
 
+import static com.elfmcys.ysmvr.lab.Texts.tr;
+
 import net.minecraft.client.Minecraft;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
+import net.minecraftforge.client.event.RegisterClientCommandsEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -29,6 +32,11 @@ public final class ClientSetup {
     private ClientSetup() {
     }
 
+    @SubscribeEvent
+    public static void onClientCommands(RegisterClientCommandsEvent event) {
+        VrRecording.register(event.getDispatcher());
+    }
+
     public static boolean isTrackingEnabled() {
         return TRACKING_ENABLED.get();
     }
@@ -52,6 +60,9 @@ public final class ClientSetup {
 
     @SubscribeEvent
     public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        VrRecording.logout();
+        QuickSetup.onLogout();
+        DetachedHands.beginWorldPass();
         // 退出世界/返回主菜单时 event.getPlayer() 可能为 null（Minecraft.disconnect 阶段）
         var bridge = ActiveBridge.get();
         if (bridge == null) {
@@ -70,6 +81,7 @@ public final class ClientSetup {
         if (event.phase != TickEvent.Phase.START) {
             return;
         }
+        VrRecording.tick();
         var player = Minecraft.getInstance().player;
         var bridge = ActiveBridge.get();
         if (player == null || bridge == null) {
@@ -91,6 +103,7 @@ public final class ClientSetup {
         if (event.phase != TickEvent.Phase.END) {
             return;
         }
+        VrRecording.tick();
         var player = Minecraft.getInstance().player;
         if (player == null) {
             return;
@@ -110,6 +123,7 @@ public final class ClientSetup {
             ModelProfileStore.switchBodyConfig(player, bridge, lastModelKey, modelKey);
             lastModelKey = modelKey;
         }
+        QuickSetup.tick(mc, bridge);
         if (player.tickCount % 200 == 0) {
             ModelProfileStore.saveCurrentBodyConfig(player, bridge);
         }
@@ -155,16 +169,16 @@ public final class ClientSetup {
             String state;
             if (VrBindings.modeAuto()) {
                 VrBindings.setManualMode(VrBindings.Mode.SIMPLE);
-                state = "SIMPLE（手动，手柄→整臂、脚→大腿）";
+                state = tr("ysmvr.tracking.simple_manual_grip_arm_foot_thigh");
             } else if (VrBindings.mode() == VrBindings.Mode.SIMPLE) {
                 VrBindings.setManualMode(VrBindings.Mode.EXTENDED);
-                state = "EXTENDED（手动，手柄→前臂、脚→小腿、肘→上臂、膝→大腿）";
+                state = tr("ysmvr.tracking.extended_manual_grip_forearm_foot_shin_elbow");
             } else {
                 VrBindings.setAuto();
-                state = "AUTO（自动检测）";
+                state = tr("ysmvr.tracking.auto_detect");
             }
             mc.player.displayClientMessage(
-                    net.minecraft.network.chat.Component.literal("[ysmvr] 追踪模式 → " + state), false);
+                    net.minecraft.network.chat.Component.literal(tr("ysmvr.tracking.ysmvr_tracking") + state), false);
             return;
         }
         if (!KeyBindings.OPEN_BIND_SCREEN.consumeClick()) {

@@ -18,6 +18,10 @@ public final class MixinRenderFirstPlayerBackground {
     private static void ysmvr$hideYsmArmInVr(PoseStack poseStack, MultiBufferSource bufferSource,
                                              int packedLight, float partialTick, CallbackInfo ci) {
         var local = net.minecraft.client.Minecraft.getInstance().player;
+        if (com.elfmcys.ysmvr.DetachedHands.active(local)) {
+            ci.cancel();
+            return;
+        }
         if (!VrBodyConfig.shouldHideYsmFirstPersonArms(local)) {
             return;
         }
